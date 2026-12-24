@@ -298,33 +298,25 @@ class HithinkFetcher(BaseFetcher):
             return pd.DataFrame(columns=["code", *STANDARD_COLUMNS])
 
         normalized = pd.DataFrame()
-        if "date" in df.columns:
-            normalized["date"] = df["date"]
-        elif "date_ms" in df.columns:
-            normalized["date"] = df["date_ms"].map(_ms_to_date_string)
-        else:
+        if "date" not in df.columns:
             return pd.DataFrame(columns=["code", *STANDARD_COLUMNS])
+        normalized["date"] = df["date"]
         normalized["code"] = normalize_stock_code(stock_code)
-        # Accept both canonical columns (from _fetch_raw_data) and raw API fields.
-        for column, aliases in (
-            ("open", ("open", "open_price")),
-            ("high", ("high", "high_price")),
-            ("low", ("low", "low_price")),
-            ("close", ("close", "close_price")),
-            ("volume", ("volume",)),
-            ("amount", ("amount", "turnover")),
-        ):
-            source = next((df[name] for name in aliases if name in df.columns), None)
-            if source is None:
+        # Canonical shape only: columns produced by _fetch_raw_data.
+        for column in ("open", "high", "low", "close", "volume", "amount"):
+            if column in df.columns:
+                source = df[column]
+            else:
                 source = pd.Series(float("nan"), index=df.index)
             normalized[column] = pd.to_numeric(source, errors="coerce")
-        # Hithink K-lines carry no pct_chg; compute from close like PytdxFetcher.
-        normalized["pct_chg"] = (
-            normalized["close"].pct_change().fillna(0.0) * 100.0
-        ).round(2)
 
         normalized = normalized.dropna(subset=["date", "close"])
         normalized = normalized.sort_values("date", ascending=True).reset_index(drop=True)
+        # Hithink K-lines carry no pct_chg; compute from close like PytdxFetcher.
+        # Must run after sorting so a descending input cannot invert pct_chg.
+        normalized["pct_chg"] = (
+            normalized["close"].pct_change().fillna(0.0) * 100.0
+        ).round(2)
         result = normalized[["code", *STANDARD_COLUMNS]]
         result.attrs["price_adjustment"] = (
             "unadjusted" if self.kline_adjust == "none" else self.kline_adjust

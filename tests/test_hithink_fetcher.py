@@ -198,6 +198,21 @@ def _kline_item(day: str, close: float, **overrides):
     return item
 
 
+def _kline_row(day: str, close: float, **overrides):
+    """Canonical mapped row, matching what ``_fetch_raw_data`` produces."""
+    row = {
+        "date": day,
+        "open": close - 1.0,
+        "high": close + 2.0,
+        "low": close - 2.0,
+        "close": close,
+        "volume": 1_000_000.0,
+        "amount": 1_500_000_000.0,
+    }
+    row.update(overrides)
+    return row
+
+
 def _historical_payload(items):
     return {"timestamp": _cn_ms("2026-12-23"), "item": items}
 
@@ -254,8 +269,8 @@ class TestDailyKline:
 
     def test_normalize_data_produces_standard_columns_and_attrs(self):
         raw = pd.DataFrame([
-            _kline_item("2026-12-21", 1520.0),
-            _kline_item("2026-12-22", 1530.0),
+            _kline_row("2026-12-21", 1520.0),
+            _kline_row("2026-12-22", 1530.0),
         ])
 
         df = self._fetcher()._normalize_data(raw, "600519")
@@ -268,12 +283,33 @@ class TestDailyKline:
         assert df.attrs["price_adjustment"] == "forward"
 
     def test_normalize_data_marks_unadjusted_when_configured(self):
-        raw = pd.DataFrame([_kline_item("2026-12-21", 1520.0)])
+        raw = pd.DataFrame([_kline_row("2026-12-21", 1520.0)])
         fetcher = HithinkFetcher(api_key="test-key", kline_adjust="none")
 
         df = fetcher._normalize_data(raw, "600519")
 
         assert df.attrs["price_adjustment"] == "unadjusted"
+
+    def test_fetch_then_normalize_round_trip(self, monkeypatch):
+        recorder = _RequestRecorder([
+            _FakeResponse(_ok(_historical_payload([
+                _kline_item("2026-12-21", 1520.0),
+                _kline_item("2026-12-22", 1530.0),
+            ])))
+        ])
+        monkeypatch.setattr("data_provider.hithink_fetcher.requests.get", recorder)
+
+        fetcher = self._fetcher()
+        raw = fetcher._fetch_raw_data("600519", "2026-11-01", "2026-12-22")
+        df = fetcher._normalize_data(raw, "600519")
+
+        assert list(df.columns) == ["code", "date", "open", "high", "low", "close",
+                                    "volume", "amount", "pct_chg"]
+        assert df.loc[0, "pct_chg"] == 0.0
+        assert df.loc[1, "pct_chg"] == round((1530.0 / 1520.0 - 1) * 100, 2)
+        assert df.loc[0, "volume"] == 1_000_000.0
+        assert df.loc[0, "amount"] == 1_500_000_000.0
+        assert df.attrs["price_adjustment"] == "forward"
 
     def test_normalize_data_empty_input(self):
         df = self._fetcher()._normalize_data(pd.DataFrame(), "600519")
