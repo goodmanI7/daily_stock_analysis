@@ -1,0 +1,256 @@
+# -*- coding: utf-8 -*-
+"""
+Hithink (同花顺) Financial-API data source adapter.
+
+Backed by the official Hithink Financial-API REST service
+(https://github.com/Hithink-Tech-Org/Financial-API). Optional and fail-open:
+the fetcher is only instantiated when HITHINK_FINANCE_API_KEY is configured.
+Only A-share stocks are served (SH/SZ/BJ); ETF and offshore codes are
+rejected so the manager can fall over to other providers.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from datetime import datetime, timedelta, timezone
+from threading import RLock
+from typing import Any, Dict, Optional
+
+import pandas as pd
+import requests
+
+from .base import (
+    BaseFetcher,
+    DataFetchError,
+    RateLimitError,
+    STANDARD_COLUMNS,
+    normalize_stock_code,
+)
+from .realtime_types import RealtimeSource, UnifiedRealtimeQuote, safe_float, safe_int
+
+logger = logging.getLogger(__name__)
+
+_DEFAULT_BASE_URL = "https://fuyao.aicubes.cn"
+_SUPPORTED_KLINE_ADJUSTS = ("none", "forward", "backward")
+_DEFAULT_KLINE_ADJUST = "forward"
+_DEFAULT_PRIORITY = 6
+_HTTP_TIMEOUT_SECONDS = 30.0
+_TRANSIENT_RETRY_ATTEMPTS = 2
+_TRANSIENT_BACKOFF_BASE_SECONDS = 1.0
+_TICKERS_PAGE_SIZE = 10000
+_NAME_CACHE_TTL_SECONDS = 24 * 3600.0
+_CN_TZ = timezone(timedelta(hours=8))
+
+
+def _to_thscode(stock_code: str) -> Optional[str]:
+    """Map a project stock code to a Hithink thscode (A-share stocks only).
+
+    ETF codes (5xxxxx / 15xxxx) are intentionally rejected: the a-share
+    price endpoints silently drop non-stock thscodes (verified live).
+    """
+    code = normalize_stock_code(stock_code or "")
+    if not code.isdigit() or len(code) != 6:
+        return None
+    if code.startswith("6"):
+        return f"{code}.SH"
+    if code.startswith(("0", "3")):
+        return f"{code}.SZ"
+    if code.startswith(("4", "8")) or code.startswith("92"):
+        return f"{code}.BJ"
+    return None
+
+
+def _ms_to_date_string(value: Any) -> Optional[str]:
+    """Convert a Hithink date_ms (UTC+8 midnight) to YYYY-MM-DD."""
+    try:
+        numeric = int(value)
+    except (TypeError, ValueError):
+        return None
+    if numeric <= 0:
+        return None
+    return datetime.fromtimestamp(numeric / 1000.0, tz=_CN_TZ).strftime("%Y-%m-%d")
+
+
+def _date_string_to_ms(date_str: str, *, end_of_day: bool = False) -> int:
+    """Convert a YYYY-MM-DD string to a millisecond timestamp in UTC+8."""
+    dt = datetime.strptime(str(date_str), "%Y-%m-%d")
+    if end_of_day:
+        dt = dt.replace(hour=23, minute=59, second=59)
+    return int(dt.replace(tzinfo=_CN_TZ).timestamp() * 1000)
+
+
+def _ms_to_iso_utc(value: Any) -> Optional[str]:
+    """Convert a millisecond provider timestamp to an ISO 8601 UTC string."""
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return None
+    if numeric <= 0:
+        return None
+    return datetime.fromtimestamp(numeric / 1000.0, tz=timezone.utc).isoformat()
+
+
+def _summarize_body(response: Any) -> str:
+    """Extract a short error hint from a non-200 response body."""
+    try:
+        payload = response.json()
+        return str(payload.get("message") or payload.get("code") or "")[:200]
+    except Exception:
+        return str(getattr(response, "text", "") or "")[:200]
+
+
+class _HithinkHttpClient:
+    """Lightweight Hithink Financial-API client over direct HTTP GETs.
+
+    Business success requires HTTP 200 plus envelope code == 0. The API key
+    travels only in the X-api-key header and is never logged.
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        timeout: float = _HTTP_TIMEOUT_SECONDS,
+        base_url: str = _DEFAULT_BASE_URL,
+    ) -> None:
+        self._api_key = api_key
+        self._timeout = timeout
+        self._base_url = base_url.rstrip("/")
+
+    def get(self, path: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Issue a GET request and return the parsed ``data`` envelope."""
+        url = f"{self._base_url}{path}"
+        response = None
+        for attempt in range(_TRANSIENT_RETRY_ATTEMPTS + 1):
+            try:
+                response = requests.get(
+                    url,
+                    params=params,
+                    headers={"X-api-key": self._api_key},
+                    timeout=self._timeout,
+                )
+                break
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                if attempt >= _TRANSIENT_RETRY_ATTEMPTS:
+                    raise DataFetchError(f"Hithink request failed: {exc}") from exc
+                time.sleep(_TRANSIENT_BACKOFF_BASE_SECONDS * (2 ** attempt))
+
+        if response is None:
+            raise DataFetchError("Hithink request produced no response")
+
+        if response.status_code == 429:
+            raise RateLimitError("Hithink API rate limit exceeded (HTTP 429)")
+        if response.status_code != 200:
+            raise DataFetchError(
+                f"Hithink API HTTP {response.status_code}: {_summarize_body(response)}"
+            )
+
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise DataFetchError(f"Hithink API returned non-JSON payload: {exc}") from exc
+
+        code = payload.get("code")
+        if code != 0:
+            message = str(payload.get("message") or f"unknown error code {code}")
+            request_id = payload.get("request_id") or ""
+            raise DataFetchError(
+                f"Hithink API error (code={code}): {message} request_id={request_id}"
+            )
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise DataFetchError("Hithink API response missing data envelope")
+        return data
+
+
+class HithinkFetcher(BaseFetcher):
+    """
+    同花顺 Financial-API 数据源实现（可选，opt-in）。
+
+    Priority defaults to 6: the A-share daily K-line chain's last-resort
+    position behind TencentFetcher(5). Free crawlers ahead of it absorb
+    normal traffic; this official API is only hit when they all fail,
+    conserving quota.
+
+    Key behaviors:
+    - Instantiated only when HITHINK_FINANCE_API_KEY is configured.
+    - Business success = HTTP 200 + envelope code == 0.
+    - HTTP 429 raises RateLimitError; manager health tracking handles cooldown.
+    - A-share stocks only (SH/SZ/BJ); ETF and offshore codes are rejected.
+    - Full A-share code table cached (24h TTL) backs stock name lookups.
+    """
+
+    name = "HithinkFetcher"
+
+    def __init__(
+        self,
+        api_key: Optional[str],
+        priority: Optional[int] = None,
+        kline_adjust: Optional[str] = None,
+        timeout: float = _HTTP_TIMEOUT_SECONDS,
+    ):
+        self.api_key = (api_key or "").strip()
+        self.priority = self._normalize_priority(priority)
+        self.kline_adjust = self._normalize_adjust(kline_adjust)
+        self.timeout = timeout
+        self._client: Optional[_HithinkHttpClient] = None
+        self._client_lock = RLock()
+        self._name_cache: Dict[str, str] = {}
+        self._name_cache_loaded_at = 0.0
+        self._name_cache_lock = RLock()
+
+    # ---------------------------------------------------------------
+    # Availability & client
+    # ---------------------------------------------------------------
+    def _is_available(self) -> bool:
+        """Availability probe used by DataFetcherManager routing."""
+        return bool(self.api_key)
+
+    def _get_client(self) -> Optional[_HithinkHttpClient]:
+        if not self.api_key:
+            return None
+        if self._client is None:
+            with self._client_lock:
+                if self._client is None:
+                    self._client = _HithinkHttpClient(
+                        api_key=self.api_key,
+                        timeout=self.timeout,
+                    )
+        return self._client
+
+    @staticmethod
+    def _normalize_priority(value: Optional[int]) -> int:
+        if value is None:
+            return _DEFAULT_PRIORITY
+        try:
+            return max(0, int(value))
+        except (TypeError, ValueError):
+            logger.warning(
+                "Invalid Hithink priority=%r; falling back to %s",
+                value,
+                _DEFAULT_PRIORITY,
+            )
+            return _DEFAULT_PRIORITY
+
+    @staticmethod
+    def _normalize_adjust(value: Optional[str]) -> str:
+        normalized = (value or _DEFAULT_KLINE_ADJUST).strip().lower()
+        if normalized in _SUPPORTED_KLINE_ADJUSTS:
+            return normalized
+        logger.warning(
+            "Invalid HITHINK_KLINE_ADJUST=%r; falling back to %s",
+            value,
+            _DEFAULT_KLINE_ADJUST,
+        )
+        return _DEFAULT_KLINE_ADJUST
+
+    # ---------------------------------------------------------------
+    # Daily K-lines (Task 2 replaces these stubs with the real methods)
+    # ---------------------------------------------------------------
+    def _fetch_raw_data(
+        self, stock_code: str, start_date: str, end_date: str
+    ) -> pd.DataFrame:
+        raise NotImplementedError("HithinkFetcher._fetch_raw_data is not implemented yet")
+
+    def _normalize_data(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:
+        raise NotImplementedError("HithinkFetcher._normalize_data is not implemented yet")
