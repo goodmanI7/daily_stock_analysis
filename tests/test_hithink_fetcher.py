@@ -182,3 +182,101 @@ class TestFetcherBasics:
 
     def test_invalid_priority_falls_back_to_default(self):
         assert HithinkFetcher(api_key="test-key", priority="not-a-number").priority == 6
+
+
+def _kline_item(day: str, close: float, **overrides):
+    item = {
+        "date_ms": _cn_ms(day),
+        "open_price": close - 1.0,
+        "high_price": close + 2.0,
+        "low_price": close - 2.0,
+        "close_price": close,
+        "volume": 1_000_000.0,
+        "turnover": 1_500_000_000.0,
+    }
+    item.update(overrides)
+    return item
+
+
+def _historical_payload(items):
+    return {"timestamp": _cn_ms("2026-12-23"), "item": items}
+
+
+class TestDailyKline:
+    def _fetcher(self):
+        return HithinkFetcher(api_key="test-key")
+
+    def test_fetch_raw_data_sends_contract_params(self, monkeypatch):
+        recorder = _RequestRecorder([
+            _FakeResponse(_ok(_historical_payload([
+                _kline_item("2026-12-21", 1520.0),
+                _kline_item("2026-12-22", 1530.0),
+            ])))
+        ])
+        monkeypatch.setattr("data_provider.hithink_fetcher.requests.get", recorder)
+
+        raw = self._fetcher()._fetch_raw_data("600519", "2026-11-01", "2026-12-22")
+
+        call = recorder.calls[0]
+        assert call["url"] == "https://fuyao.aicubes.cn/api/a-share/prices/historical"
+        assert call["params"] == {
+            "thscode": "600519.SH",
+            "interval": "1d",
+            "start": _cn_ms("2026-11-01"),
+            "end": _cn_ms("2026-12-22", end_of_day=True),
+            "adjust": "forward",
+        }
+        assert list(raw.columns) == ["date", "open", "high", "low", "close", "volume", "amount"]
+        assert raw.loc[0, "date"] == "2026-12-21"
+        assert raw.loc[0, "close"] == 1520.0
+
+    def test_fetch_raw_data_rejects_unsupported_codes(self):
+        with pytest.raises(DataFetchError, match="A-share stocks only"):
+            self._fetcher()._fetch_raw_data("510300", "2026-11-01", "2026-12-22")
+
+    def test_fetch_raw_data_without_key_raises(self):
+        with pytest.raises(DataFetchError, match="API key is not configured"):
+            HithinkFetcher(api_key="")._fetch_raw_data("600519", "2026-11-01", "2026-12-22")
+
+    def test_fetch_raw_data_skips_invalid_rows(self, monkeypatch):
+        recorder = _RequestRecorder([
+            _FakeResponse(_ok(_historical_payload([
+                {"date_ms": None, "close_price": 1.0},
+                _kline_item("2026-12-22", 1530.0),
+            ])))
+        ])
+        monkeypatch.setattr("data_provider.hithink_fetcher.requests.get", recorder)
+
+        raw = self._fetcher()._fetch_raw_data("600519", "2026-11-01", "2026-12-22")
+
+        assert len(raw) == 1
+        assert raw.loc[0, "date"] == "2026-12-22"
+
+    def test_normalize_data_produces_standard_columns_and_attrs(self):
+        raw = pd.DataFrame([
+            _kline_item("2026-12-21", 1520.0),
+            _kline_item("2026-12-22", 1530.0),
+        ])
+
+        df = self._fetcher()._normalize_data(raw, "600519")
+
+        assert list(df.columns) == ["code", "date", "open", "high", "low", "close",
+                                    "volume", "amount", "pct_chg"]
+        assert df.loc[0, "code"] == "600519"
+        assert df.loc[0, "pct_chg"] == 0.0
+        assert round(df.loc[1, "pct_chg"], 2) == round((1530.0 / 1520.0 - 1) * 100, 2)
+        assert df.attrs["price_adjustment"] == "forward"
+
+    def test_normalize_data_marks_unadjusted_when_configured(self):
+        raw = pd.DataFrame([_kline_item("2026-12-21", 1520.0)])
+        fetcher = HithinkFetcher(api_key="test-key", kline_adjust="none")
+
+        df = fetcher._normalize_data(raw, "600519")
+
+        assert df.attrs["price_adjustment"] == "unadjusted"
+
+    def test_normalize_data_empty_input(self):
+        df = self._fetcher()._normalize_data(pd.DataFrame(), "600519")
+
+        assert df.empty
+        assert "code" in df.columns and "pct_chg" in df.columns

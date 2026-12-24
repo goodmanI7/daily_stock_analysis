@@ -245,12 +245,88 @@ class HithinkFetcher(BaseFetcher):
         return _DEFAULT_KLINE_ADJUST
 
     # ---------------------------------------------------------------
-    # Daily K-lines (Task 2 replaces these stubs with the real methods)
+    # Daily K-lines
     # ---------------------------------------------------------------
     def _fetch_raw_data(
         self, stock_code: str, start_date: str, end_date: str
     ) -> pd.DataFrame:
-        raise NotImplementedError("HithinkFetcher._fetch_raw_data is not implemented yet")
+        thscode = _to_thscode(stock_code)
+        if not thscode:
+            raise DataFetchError(
+                f"HithinkFetcher supports A-share stocks only, got: {stock_code}"
+            )
+        client = self._get_client()
+        if client is None:
+            raise DataFetchError("Hithink API key is not configured")
+
+        params = {
+            "thscode": thscode,
+            "interval": "1d",
+            "start": _date_string_to_ms(start_date),
+            "end": _date_string_to_ms(end_date, end_of_day=True),
+            "adjust": self.kline_adjust,
+        }
+        data = client.get("/api/a-share/prices/historical", params)
+        items = data.get("item") or []
+        if not isinstance(items, list):
+            raise DataFetchError(
+                f"Hithink historical response has invalid item payload for {thscode}"
+            )
+
+        rows = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            date = _ms_to_date_string(item.get("date_ms"))
+            if not date:
+                continue
+            rows.append(
+                {
+                    "date": date,
+                    "open": item.get("open_price"),
+                    "high": item.get("high_price"),
+                    "low": item.get("low_price"),
+                    "close": item.get("close_price"),
+                    "volume": item.get("volume"),
+                    "amount": item.get("turnover"),
+                }
+            )
+        return pd.DataFrame(rows)
 
     def _normalize_data(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:
-        raise NotImplementedError("HithinkFetcher._normalize_data is not implemented yet")
+        if df is None or df.empty:
+            return pd.DataFrame(columns=["code", *STANDARD_COLUMNS])
+
+        normalized = pd.DataFrame()
+        if "date" in df.columns:
+            normalized["date"] = df["date"]
+        elif "date_ms" in df.columns:
+            normalized["date"] = df["date_ms"].map(_ms_to_date_string)
+        else:
+            return pd.DataFrame(columns=["code", *STANDARD_COLUMNS])
+        normalized["code"] = normalize_stock_code(stock_code)
+        # Accept both canonical columns (from _fetch_raw_data) and raw API fields.
+        for column, aliases in (
+            ("open", ("open", "open_price")),
+            ("high", ("high", "high_price")),
+            ("low", ("low", "low_price")),
+            ("close", ("close", "close_price")),
+            ("volume", ("volume",)),
+            ("amount", ("amount", "turnover")),
+        ):
+            source = next((df[name] for name in aliases if name in df.columns), None)
+            if source is None:
+                source = pd.Series(float("nan"), index=df.index)
+            normalized[column] = pd.to_numeric(source, errors="coerce")
+        # Hithink K-lines carry no pct_chg; compute from close like PytdxFetcher.
+        normalized["pct_chg"] = (
+            normalized["close"].pct_change().fillna(0.0) * 100.0
+        ).round(2)
+
+        normalized = normalized.dropna(subset=["date", "close"])
+        normalized = normalized.sort_values("date", ascending=True).reset_index(drop=True)
+        result = normalized[["code", *STANDARD_COLUMNS]]
+        result.attrs["price_adjustment"] = (
+            "unadjusted" if self.kline_adjust == "none" else self.kline_adjust
+        )
+        return result
