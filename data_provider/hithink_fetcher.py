@@ -343,6 +343,8 @@ class HithinkFetcher(BaseFetcher):
         items = data.get("item") or []
         if not isinstance(items, list) or not items:
             return None
+        if not isinstance(items[0], dict):
+            return None
         return self._item_to_unified_quote(stock_code, items[0], data.get("timestamp"))
 
     def _item_to_unified_quote(

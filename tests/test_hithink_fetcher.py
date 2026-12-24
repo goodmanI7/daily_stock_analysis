@@ -364,6 +364,7 @@ class TestRealtimeQuote:
         assert quote is not None
         assert quote.code == "600519"
         assert quote.source == RealtimeSource.HITHINK
+        assert RealtimeSource.HITHINK.value == "hithink"
         assert quote.price == 1524.42
         assert quote.change_pct == -0.743567
         assert quote.change_amount == -11.42
@@ -406,6 +407,14 @@ class TestRealtimeQuote:
     def test_missing_last_price_returns_none(self, monkeypatch):
         recorder = _RequestRecorder([
             _FakeResponse(_ok(_snapshot_payload([_snapshot_item(last_price=None)])))
+        ])
+        monkeypatch.setattr("data_provider.hithink_fetcher.requests.get", recorder)
+
+        assert self._fetcher().get_realtime_quote("600519") is None
+
+    def test_malformed_item_fails_open(self, monkeypatch):
+        recorder = _RequestRecorder([
+            _FakeResponse(_ok(_snapshot_payload(["not-a-dict"])))
         ])
         monkeypatch.setattr("data_provider.hithink_fetcher.requests.get", recorder)
 
