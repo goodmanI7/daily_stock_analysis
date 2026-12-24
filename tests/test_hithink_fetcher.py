@@ -316,3 +316,97 @@ class TestDailyKline:
 
         assert df.empty
         assert "code" in df.columns and "pct_chg" in df.columns
+
+
+def _snapshot_item(thscode="600519.SH", **overrides):
+    item = {
+        "thscode": thscode,
+        "ticker": thscode.split(".")[0],
+        "last_price": 1524.42,
+        "price_change": -11.42,
+        "price_change_ratio_pct": -0.743567,
+        "open_price": 1529.57,
+        "high_price": 1538.0,
+        "low_price": 1519.0,
+        "prev_price": 1535.84,
+        "volume": 1120060,
+        "turnover": 1713112700,
+    }
+    item.update(overrides)
+    return item
+
+
+def _snapshot_payload(items, timestamp_ms=1798085180000, total=None):
+    return {
+        "timestamp": timestamp_ms,
+        "total": len(items) if total is None else total,
+        "item": items,
+    }
+
+
+class TestRealtimeQuote:
+    def _fetcher(self):
+        return HithinkFetcher(api_key="test-key")
+
+    def test_snapshot_maps_all_unified_quote_fields(self, monkeypatch):
+        from data_provider.realtime_types import RealtimeSource
+
+        recorder = _RequestRecorder([
+            _FakeResponse(_ok(_snapshot_payload([_snapshot_item()])))
+        ])
+        monkeypatch.setattr("data_provider.hithink_fetcher.requests.get", recorder)
+
+        quote = self._fetcher().get_realtime_quote("600519")
+
+        call = recorder.calls[0]
+        assert call["url"] == "https://fuyao.aicubes.cn/api/a-share/prices/snapshot"
+        assert call["params"] == {"thscodes": "600519.SH"}
+        assert quote is not None
+        assert quote.code == "600519"
+        assert quote.source == RealtimeSource.HITHINK
+        assert quote.price == 1524.42
+        assert quote.change_pct == -0.743567
+        assert quote.change_amount == -11.42
+        assert quote.open_price == 1529.57
+        assert quote.high == 1538.0
+        assert quote.low == 1519.0
+        assert quote.pre_close == 1535.84
+        assert quote.volume == 1120060
+        assert quote.amount == 1713112700
+        assert quote.provider_timestamp == (
+            datetime.fromtimestamp(1798085180.0, tz=timezone.utc).isoformat()
+        )
+        # Snapshot payload carries no name/turnover-rate fields; they stay empty.
+        assert quote.name == ""
+        assert quote.turnover_rate is None
+
+    def test_unsupported_code_returns_none_without_request(self, monkeypatch):
+        recorder = _RequestRecorder([])
+        monkeypatch.setattr("data_provider.hithink_fetcher.requests.get", recorder)
+
+        assert self._fetcher().get_realtime_quote("510300") is None
+        assert self._fetcher().get_realtime_quote("AAPL") is None
+        assert recorder.calls == []
+
+    def test_empty_item_returns_none(self, monkeypatch):
+        # Upstream silently drops non-stock thscodes (verified live for ETFs).
+        recorder = _RequestRecorder([
+            _FakeResponse(_ok(_snapshot_payload([], total=0)))
+        ])
+        monkeypatch.setattr("data_provider.hithink_fetcher.requests.get", recorder)
+
+        assert self._fetcher().get_realtime_quote("600519") is None
+
+    def test_api_failure_returns_none(self, monkeypatch):
+        recorder = _RequestRecorder([_FakeResponse(_err(3001, "no data"))])
+        monkeypatch.setattr("data_provider.hithink_fetcher.requests.get", recorder)
+
+        assert self._fetcher().get_realtime_quote("600519") is None
+
+    def test_missing_last_price_returns_none(self, monkeypatch):
+        recorder = _RequestRecorder([
+            _FakeResponse(_ok(_snapshot_payload([_snapshot_item(last_price=None)])))
+        ])
+        monkeypatch.setattr("data_provider.hithink_fetcher.requests.get", recorder)
+
+        assert self._fetcher().get_realtime_quote("600519") is None

@@ -322,3 +322,50 @@ class HithinkFetcher(BaseFetcher):
             "unadjusted" if self.kline_adjust == "none" else self.kline_adjust
         )
         return result
+
+    # ---------------------------------------------------------------
+    # Realtime snapshot quotes
+    # ---------------------------------------------------------------
+    def get_realtime_quote(self, stock_code: str) -> Optional[UnifiedRealtimeQuote]:
+        thscode = _to_thscode(stock_code)
+        if not thscode:
+            return None
+        client = self._get_client()
+        if client is None:
+            return None
+        try:
+            data = client.get("/api/a-share/prices/snapshot", {"thscodes": thscode})
+        except Exception as exc:
+            logger.warning(
+                "[HithinkFetcher] realtime snapshot failed for %s: %s", thscode, exc
+            )
+            return None
+        items = data.get("item") or []
+        if not isinstance(items, list) or not items:
+            return None
+        return self._item_to_unified_quote(stock_code, items[0], data.get("timestamp"))
+
+    def _item_to_unified_quote(
+        self,
+        stock_code: str,
+        item: Dict[str, Any],
+        timestamp_ms: Any,
+    ) -> Optional[UnifiedRealtimeQuote]:
+        price = safe_float(item.get("last_price"))
+        if price is None:
+            return None
+        return UnifiedRealtimeQuote(
+            code=normalize_stock_code(stock_code),
+            name="",
+            source=RealtimeSource.HITHINK,
+            price=price,
+            change_pct=safe_float(item.get("price_change_ratio_pct")),
+            change_amount=safe_float(item.get("price_change")),
+            volume=safe_int(item.get("volume")),
+            amount=safe_float(item.get("turnover")),
+            open_price=safe_float(item.get("open_price")),
+            high=safe_float(item.get("high_price")),
+            low=safe_float(item.get("low_price")),
+            pre_close=safe_float(item.get("prev_price")),
+            provider_timestamp=_ms_to_iso_utc(timestamp_ms),
+        )
