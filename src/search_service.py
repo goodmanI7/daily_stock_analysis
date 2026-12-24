@@ -52,6 +52,7 @@ logger = logging.getLogger(__name__)
 _SEARCH_TIMEOUT_PROCESS_START_METHOD = "spawn"
 _SEARCH_TIMEOUT_PROCESS_JOIN_GRACE_SECONDS = 1.0
 _SEARCH_TIMEOUT_WORKER_SLOTS = threading.BoundedSemaphore(4)
+_HITHINK_NOTICE_LIMIT = 5
 
 
 def _terminate_search_process(process: Any) -> None:
@@ -4240,6 +4241,111 @@ class SearchService:
             if cache_owner and cache_event is not None:
                 self._release_cache_fill(cache_key, cache_event)
 
+    def _fetch_hithink_stock_news(
+        self,
+        stock_code: str,
+        *,
+        query: str,
+        search_days: int,
+        provider_max_results: int,
+        max_results: int,
+    ) -> Optional[SearchResponse]:
+        """Fetch Hithink structured per-stock news ahead of the web engines.
+
+        Returns None when Hithink is unavailable/disabled, the code is not
+        an A-share stock, or nothing usable survives the date-window
+        filter; the caller then falls through to the regular search-engine
+        chain (fail-open). Deliberately skips the identity admission rank:
+        the source is stock-scoped by construction, so generic relevance
+        scoring would drop legitimate items whose titles carry no ticker.
+        """
+        from src.services.hithink_news import (
+            fetch_stock_news_response,
+            hithink_news_available,
+            is_hithink_stock_code,
+        )
+
+        try:
+            if not hithink_news_available() or not is_hithink_stock_code(stock_code):
+                return None
+        except Exception:  # config access must never break the news chain
+            return None
+
+        raise_if_stock_cancelled()
+        started_at = time.monotonic()
+        try:
+            record_provider_run_started(
+                data_type="news_search",
+                provider="hithink",
+                operation="search_stock_news",
+            )
+            response = fetch_stock_news_response(
+                stock_code,
+                query=query,
+                max_items=provider_max_results,
+                notice_limit=_HITHINK_NOTICE_LIMIT,
+                window_days=search_days,
+            )
+        except Exception as exc:
+            self._record_news_search_run(
+                provider="hithink",
+                operation="search_stock_news",
+                success=False,
+                latency_ms=self._elapsed_ms(started_at),
+                error_type=type(exc).__name__,
+                error_message=exc,
+            )
+            return None
+
+        if response is None or not response.results:
+            self._record_news_search_run(
+                provider="hithink",
+                operation="search_stock_news",
+                success=False,
+                latency_ms=self._elapsed_ms(started_at),
+                error_type="NoUsableNews",
+                error_message="Hithink returned no usable news items",
+            )
+            return None
+
+        filtered = self._filter_news_response(
+            response,
+            search_days=search_days,
+            max_results=provider_max_results,
+            log_scope=f"{stock_code}:hithink:stock_news",
+            deduplicate=False,
+        )
+        deduplicated = self._deduplicate_news_response(
+            filtered,
+            max_results=provider_max_results,
+        )
+        limited = self._limit_search_response(
+            deduplicated,
+            max_results=max_results,
+        )
+        admitted_count = len(limited.results or [])
+        self._record_news_search_run(
+            provider="hithink",
+            operation="search_stock_news",
+            success=bool(limited.success and admitted_count),
+            latency_ms=self._elapsed_ms(started_at),
+            record_count=admitted_count,
+            error_type=None if admitted_count else "NoUsableNews",
+            error_message=(
+                None
+                if admitted_count
+                else "Hithink news items filtered out by date window"
+            ),
+        )
+        if not admitted_count:
+            return None
+        logger.info(
+            "Hithink stock news returned %s item(s) for %s, skipping web engines",
+            admitted_count,
+            stock_code,
+        )
+        return limited
+
     def search_stock_news(
         self,
         stock_code: str,
@@ -4350,6 +4456,20 @@ class SearchService:
                 error_message=cached.error_message,
             )
             return cached
+
+        # Hithink native news source (opt-in priority source for A-shares):
+        # structured per-stock timeline + notices with zero query noise.
+        # Any failure or empty result falls through to the web engines.
+        hithink_response = self._fetch_hithink_stock_news(
+            stock_code,
+            query=query,
+            search_days=search_days,
+            provider_max_results=provider_max_results,
+            max_results=max_results,
+        )
+        if hithink_response is not None and hithink_response.results:
+            self._put_cache(cache_key, hithink_response)
+            return hithink_response
 
         try:
             # 依次尝试各个搜索引擎（若过滤后为空，继续尝试下一引擎）
