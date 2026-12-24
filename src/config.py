@@ -1382,6 +1382,7 @@ class Config:
     hithink_api_key: Optional[str] = None
     hithink_priority: int = 6
     hithink_kline_adjust: str = "forward"
+    hithink_news_enabled: bool = True
     tickflow_priority: int = 2
     tickflow_batch_daily_enabled: bool = True
     tickflow_batch_size: int = 100
@@ -2350,6 +2351,7 @@ class Config:
             hithink_api_key=os.getenv('HITHINK_FINANCE_API_KEY'),
             hithink_priority=parse_env_int(os.getenv('HITHINK_PRIORITY'), 6, field_name='HITHINK_PRIORITY', minimum=0),
             hithink_kline_adjust=normalize_hithink_kline_adjust(os.getenv('HITHINK_KLINE_ADJUST')),
+            hithink_news_enabled=parse_env_bool(os.getenv('HITHINK_NEWS_ENABLED'), default=True),
             tickflow_priority=parse_env_int(os.getenv('TICKFLOW_PRIORITY'), 2, field_name='TICKFLOW_PRIORITY', minimum=0),
             tickflow_batch_daily_enabled=parse_env_bool(os.getenv('TICKFLOW_BATCH_DAILY_ENABLED'), default=True),
             tickflow_batch_size=parse_env_int(os.getenv('TICKFLOW_BATCH_SIZE'), 100, field_name='TICKFLOW_BATCH_SIZE', minimum=1),

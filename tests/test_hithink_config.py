@@ -26,6 +26,7 @@ class TestHithinkConfig(unittest.TestCase):
         self.assertIsNone(config.hithink_api_key)
         self.assertEqual(config.hithink_priority, 6)
         self.assertEqual(config.hithink_kline_adjust, "forward")
+        self.assertTrue(config.hithink_news_enabled)
 
     @patch("src.config.setup_env")
     @patch.object(Config, "_parse_litellm_yaml", return_value=[])
@@ -37,6 +38,7 @@ class TestHithinkConfig(unittest.TestCase):
             "HITHINK_FINANCE_API_KEY": "sk-fuyao-test",
             "HITHINK_PRIORITY": "1",
             "HITHINK_KLINE_ADJUST": "none",
+            "HITHINK_NEWS_ENABLED": "false",
         }
         with patch.dict(os.environ, env, clear=True):
             config = Config._load_from_env()
@@ -44,6 +46,23 @@ class TestHithinkConfig(unittest.TestCase):
         self.assertEqual(config.hithink_api_key, "sk-fuyao-test")
         self.assertEqual(config.hithink_priority, 1)
         self.assertEqual(config.hithink_kline_adjust, "none")
+        self.assertFalse(config.hithink_news_enabled)
+
+    @patch("src.config.setup_env")
+    @patch.object(Config, "_parse_litellm_yaml", return_value=[])
+    @patch.object(Config, "_parse_stock_email_groups", return_value=[])
+    def test_news_enabled_bool_parsing(
+        self, _mock_parse_stock_email_groups, _mock_parse_litellm_yaml, _mock_setup_env
+    ):
+        env = {"HITHINK_NEWS_ENABLED": "0"}
+        with patch.dict(os.environ, env, clear=True):
+            config = Config._load_from_env()
+        self.assertFalse(config.hithink_news_enabled)
+
+        env = {"HITHINK_NEWS_ENABLED": "bogus"}
+        with patch.dict(os.environ, env, clear=True):
+            config = Config._load_from_env()
+        self.assertTrue(config.hithink_news_enabled)
 
     def test_invalid_adjust_falls_back_to_forward(self):
         from src.config import normalize_hithink_kline_adjust
