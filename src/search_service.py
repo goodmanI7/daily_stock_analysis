@@ -4308,21 +4308,35 @@ class SearchService:
             )
             return None
 
-        filtered = self._filter_news_response(
-            response,
-            search_days=search_days,
-            max_results=provider_max_results,
-            log_scope=f"{stock_code}:hithink:stock_news",
-            deduplicate=False,
-        )
-        deduplicated = self._deduplicate_news_response(
-            filtered,
-            max_results=provider_max_results,
-        )
-        limited = self._limit_search_response(
-            deduplicated,
-            max_results=max_results,
-        )
+        try:
+            filtered = self._filter_news_response(
+                response,
+                search_days=search_days,
+                max_results=provider_max_results,
+                log_scope=f"{stock_code}:hithink:stock_news",
+                deduplicate=False,
+            )
+            deduplicated = self._deduplicate_news_response(
+                filtered,
+                max_results=provider_max_results,
+            )
+            limited = self._limit_search_response(
+                deduplicated,
+                max_results=max_results,
+            )
+        except Exception as exc:
+            # Post-fetch processing must never break the fail-open contract:
+            # degrade to None so the caller falls through to the web engines
+            # (and the caller's finally releases the cache reservation).
+            self._record_news_search_run(
+                provider="hithink",
+                operation="search_stock_news",
+                success=False,
+                latency_ms=self._elapsed_ms(started_at),
+                error_type=type(exc).__name__,
+                error_message=exc,
+            )
+            return None
         admitted_count = len(limited.results or [])
         self._record_news_search_run(
             provider="hithink",
@@ -4468,7 +4482,11 @@ class SearchService:
             max_results=max_results,
         )
         if hithink_response is not None and hithink_response.results:
+            # Cache before releasing: waiters consume the value via
+            # _get_cached as soon as _release_cache_fill sets the event.
             self._put_cache(cache_key, hithink_response)
+            if cache_owner and cache_event is not None:
+                self._release_cache_fill(cache_key, cache_event)
             return hithink_response
 
         try:

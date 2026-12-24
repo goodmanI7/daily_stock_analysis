@@ -353,6 +353,77 @@ class TestSearchStockNewsHithinkBranch:
         assert second.provider == "hithink"  # served from cache
         assert fetch_calls == ["600519"]  # adapter called only once
 
+    def test_hithink_hit_releases_cache_fill_reservation(self, monkeypatch):
+        service = _service()
+        response = SearchResponse(
+            query="q",
+            provider="hithink",
+            results=[
+                SearchResult(
+                    title="新闻",
+                    snippet="s",
+                    url="u",
+                    source="媒体A",
+                    published_date=_today_cn(),
+                )
+            ],
+        )
+        monkeypatch.setattr(
+            hithink_news, "hithink_news_available", lambda config=None: True
+        )
+        monkeypatch.setattr(
+            hithink_news,
+            "fetch_stock_news_response",
+            lambda code, *, query, max_items, notice_limit, window_days, config=None: response,
+        )
+
+        service.search_stock_news("600519", "贵州茅台", max_results=5)
+
+        # Reservation holder must release its inflight event on the early
+        # return, otherwise later calls wait on a dead event forever.
+        inflight = getattr(service, "_cache_inflight", None)
+        assert inflight is not None, "reservation map not found"
+        assert not any(key for key in inflight if "600519" in str(key))
+
+    def test_post_fetch_chain_error_falls_through(self, monkeypatch):
+        service = _service()
+        service._providers = []
+        response = SearchResponse(
+            query="q",
+            provider="hithink",
+            results=[
+                SearchResult(
+                    title="新闻",
+                    snippet="s",
+                    url="u",
+                    source="媒体A",
+                    published_date=_today_cn(),
+                )
+            ],
+        )
+        monkeypatch.setattr(
+            hithink_news, "hithink_news_available", lambda config=None: True
+        )
+        monkeypatch.setattr(
+            hithink_news,
+            "fetch_stock_news_response",
+            lambda code, *, query, max_items, notice_limit, window_days, config=None: response,
+        )
+
+        def boom(*args, **kwargs):
+            raise RuntimeError("filter crash")
+
+        monkeypatch.setattr(
+            SearchService, "_filter_news_response", boom, raising=False
+        )
+
+        result = service.search_stock_news("600519", "贵州茅台", max_results=5)
+
+        assert result.provider == "None"  # branch degraded, engine chain ran to its end
+        inflight = getattr(service, "_cache_inflight", None)
+        if inflight is not None:
+            assert not any(key for key in inflight if "600519" in str(key))
+
 
 if __name__ == "__main__":
     import unittest
