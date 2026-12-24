@@ -15,7 +15,7 @@ import logging
 import time
 from datetime import datetime, timedelta, timezone
 from threading import RLock
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import pandas as pd
 import requests
@@ -42,6 +42,10 @@ _TICKERS_PAGE_SIZE = 10000
 _NAME_CACHE_TTL_SECONDS = 24 * 3600.0
 _NAME_CACHE_FAILURE_THROTTLE_SECONDS = 300.0
 _CN_TZ = timezone(timedelta(hours=8))
+_NEWS_PAGE_SIZE = 50
+_NEWS_MAX_PAGES = 3
+_NOTICE_PAGE_LIMIT = 30
+_FLASH_TAG_ID_A_SHARE = 21103
 
 
 def _to_thscode(stock_code: str) -> Optional[str]:
@@ -459,3 +463,186 @@ class HithinkFetcher(BaseFetcher):
                 self._name_cache_loaded_at = now
                 self._name_cache_failure_until = 0.0
             return self._name_cache or None
+
+    # ---------------------------------------------------------------
+    # News / notices / flash news (information endpoints)
+    # ---------------------------------------------------------------
+    @staticmethod
+    def _window_start_date(window_days: Any) -> str:
+        """Return the inclusive YYYY-MM-DD lower bound (UTC+8) for a window.
+
+        Uses today minus window_days, over-including by one day on purpose:
+        callers run the authoritative date-window filter afterwards.
+        """
+        try:
+            days = max(1, int(window_days))
+        except (TypeError, ValueError):
+            days = 7
+        today_cn = datetime.now(_CN_TZ).date()
+        return (today_cn - timedelta(days=days)).strftime("%Y-%m-%d")
+
+    @staticmethod
+    def _window_start_ms(window_hours: Any) -> int:
+        try:
+            hours = max(1, int(window_hours))
+        except (TypeError, ValueError):
+            hours = 24
+        return int(time.time() * 1000) - hours * 3600 * 1000
+
+    def _require_news_client(self, stock_code: str) -> Any:
+        thscode = _to_thscode(stock_code)
+        if not thscode:
+            raise DataFetchError(
+                f"HithinkFetcher news supports A-share stocks only, got: {stock_code}"
+            )
+        client = self._get_client()
+        if client is None:
+            raise DataFetchError("Hithink API key is not configured")
+        return thscode, client
+
+    def get_stock_news_items(
+        self, stock_code: str, *, max_items: int = 20, window_days: int = 7
+    ) -> List[Dict[str, Any]]:
+        """Fetch the per-stock news timeline, newest first, within a window.
+
+        Cursor-paginates from offset=first until the oldest item predates
+        the window or _NEWS_MAX_PAGES is reached; items dedupe by id across
+        pages per the official contract.
+        """
+        thscode, client = self._require_news_client(stock_code)
+        limit = max(1, int(max_items))
+        window_start = self._window_start_date(window_days)
+
+        collected: Dict[str, Dict[str, Any]] = {}
+        offset = "first"
+        for _page in range(_NEWS_MAX_PAGES):
+            data = client.get(
+                "/api/news/stock/timeline-list",
+                {"thscode": thscode, "offset": offset, "size": _NEWS_PAGE_SIZE},
+            )
+            items = data.get("items") or []
+            if not isinstance(items, list) or not items:
+                break
+            oldest_ms: Optional[int] = None
+            for raw in items:
+                if not isinstance(raw, dict):
+                    continue
+                item_id = str(raw.get("id") or "")
+                published = _ms_to_date_string(raw.get("publish_time_ms"))
+                if not item_id or not published or item_id in collected:
+                    continue
+                collected[item_id] = {
+                    "title": str(raw.get("title") or "").strip(),
+                    "summary": str(raw.get("summary") or "").strip(),
+                    "source": str(raw.get("source") or "").strip(),
+                    "published_date": published,
+                    "url": str(raw.get("jump_url") or ""),
+                }
+                try:
+                    published_ms = int(raw.get("publish_time_ms"))
+                except (TypeError, ValueError):
+                    published_ms = 0
+                if published_ms and (oldest_ms is None or published_ms < oldest_ms):
+                    oldest_ms = published_ms
+            has_more = bool(data.get("has_more"))
+            next_offset = data.get("offset")
+            if not has_more or not next_offset:
+                break
+            if oldest_ms is not None and oldest_ms <= _date_string_to_ms(window_start):
+                break
+            offset = str(next_offset)
+
+        results = [
+            item
+            for item in collected.values()
+            if item["published_date"] >= window_start
+        ]
+        return results[:limit]
+
+    def get_stock_notice_items(
+        self, stock_code: str, *, max_items: int = 10, window_days: int = 30
+    ) -> List[Dict[str, Any]]:
+        """Fetch the per-stock announcement list, newest first, within a window.
+
+        Single page (limit=_NOTICE_PAGE_LIMIT): notices are sparse and one
+        page usually spans months, so pagination is not worth extra quota.
+        """
+        thscode, client = self._require_news_client(stock_code)
+        limit = max(1, int(max_items))
+        window_start = self._window_start_date(window_days)
+
+        data = client.get(
+            "/api/news/notice/list",
+            {
+                "thscode": thscode,
+                "ctime": "0",
+                "limit": _NOTICE_PAGE_LIMIT,
+                "classify": "all",
+            },
+        )
+        items = data.get("items") or []
+        if not isinstance(items, list):
+            raise DataFetchError(
+                f"Hithink notice response has invalid items payload for {thscode}"
+            )
+        results: List[Dict[str, Any]] = []
+        for raw in items:
+            if not isinstance(raw, dict):
+                continue
+            title = str(raw.get("title") or "").strip()
+            if not title:
+                continue
+            published = str(raw.get("date") or "").strip()
+            if window_start and published and published < window_start:
+                continue
+            results.append(
+                {
+                    "title": title,
+                    "summary": "",
+                    "source": "同花顺公告",
+                    "published_date": published or None,
+                    "url": str(raw.get("pc_url") or ""),
+                }
+            )
+        return results[:limit]
+
+    def get_flash_news_items(
+        self, *, max_items: int = 20, window_hours: int = 24
+    ) -> List[Dict[str, Any]]:
+        """Fetch the latest A-share flash news (7x24 stream), newest first."""
+        client = self._get_client()
+        if client is None:
+            raise DataFetchError("Hithink API key is not configured")
+        limit = max(1, int(max_items))
+        window_start_ms = self._window_start_ms(window_hours)
+
+        data = client.get(
+            "/api/news/flash/list",
+            {"tag_id": _FLASH_TAG_ID_A_SHARE, "seq": "0"},
+        )
+        items = data.get("items") or []
+        if not isinstance(items, list):
+            raise DataFetchError("Hithink flash response has invalid items payload")
+        results: List[Dict[str, Any]] = []
+        for raw in items:
+            if not isinstance(raw, dict):
+                continue
+            title = str(raw.get("title") or "").strip()
+            if not title:
+                continue
+            try:
+                created_ms = int(raw.get("create_time_ms"))
+            except (TypeError, ValueError):
+                created_ms = 0
+            if created_ms and created_ms < window_start_ms:
+                continue
+            results.append(
+                {
+                    "title": title,
+                    "summary": str(raw.get("summary") or "").strip(),
+                    "source": "同花顺快讯",
+                    "published_date": _ms_to_date_string(raw.get("create_time_ms")),
+                    "url": str(raw.get("encoded_url") or ""),
+                }
+            )
+        return results[:limit]
