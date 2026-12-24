@@ -207,6 +207,7 @@ _CN_REALTIME_SOURCES = {
     "tushare",
     "tickplus",
     "tickflow",
+    "hithink",
     "futu",
 }
 
