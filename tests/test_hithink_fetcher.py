@@ -419,3 +419,102 @@ class TestRealtimeQuote:
         monkeypatch.setattr("data_provider.hithink_fetcher.requests.get", recorder)
 
         assert self._fetcher().get_realtime_quote("600519") is None
+
+
+def _ticker_page(entries):
+    return {"timestamp": 1798081228188, "item": entries}
+
+
+def _ticker_entry(thscode, name):
+    return {
+        "thscode": thscode,
+        "ticker": thscode.split(".")[0],
+        "name": name,
+        "exchange": thscode.split(".")[1],
+        "asset_type": "a-share",
+        "currency": "CNY",
+        "list_date": None,
+        "end_date": None,
+        "last_trade_date": None,
+        "last_delivery_date": None,
+    }
+
+
+class TestStockNames:
+    def _pages(self, monkeypatch, pages, page_size):
+        import data_provider.hithink_fetcher as hf
+
+        responses = [_FakeResponse(_ok(_ticker_page(entries))) for entries in pages]
+        recorder = _RequestRecorder(responses)
+        monkeypatch.setattr("data_provider.hithink_fetcher.requests.get", recorder)
+        monkeypatch.setattr(hf, "_TICKERS_PAGE_SIZE", page_size)
+        return recorder
+
+    def test_get_stock_name_paginates_until_short_page(self, monkeypatch):
+        pages = [
+            [_ticker_entry("600000.SH", "浦发银行"), _ticker_entry("600519.SH", "贵州茅台")],
+            [_ticker_entry("920002.BJ", "万泰股份")],
+        ]
+        recorder = self._pages(monkeypatch, pages, page_size=2)
+        fetcher = HithinkFetcher(api_key="test-key")
+
+        assert fetcher.get_stock_name("600519") == "贵州茅台"
+        assert fetcher.get_stock_name("sh600000") == "浦发银行"
+        assert fetcher.get_stock_name("920002") == "万泰股份"
+
+        assert len(recorder.calls) == 2
+        first, second = recorder.calls
+        assert first["params"] == {"asset_type": "a-share", "limit": 2, "offset": 0}
+        assert second["params"] == {"asset_type": "a-share", "limit": 2, "offset": 2}
+
+    def test_name_map_is_cached_within_ttl(self, monkeypatch):
+        pages = [[_ticker_entry("600519.SH", "贵州茅台")]]
+        recorder = self._pages(monkeypatch, pages, page_size=10)
+        fetcher = HithinkFetcher(api_key="test-key")
+
+        assert fetcher.get_stock_name("600519") == "贵州茅台"
+        assert fetcher.get_stock_name("600519") == "贵州茅台"
+        assert len(recorder.calls) == 1  # second lookup served from cache
+
+    def test_unknown_code_returns_none(self, monkeypatch):
+        pages = [[_ticker_entry("600519.SH", "贵州茅台")]]
+        self._pages(monkeypatch, pages, page_size=10)
+        fetcher = HithinkFetcher(api_key="test-key")
+
+        assert fetcher.get_stock_name("300999") is None
+
+    def test_fetch_failure_keeps_previous_cache_and_returns_none_when_empty(self, monkeypatch):
+        recorder = _RequestRecorder([
+            _FakeResponse(_err(1003, "bad asset type")),
+        ])
+        monkeypatch.setattr("data_provider.hithink_fetcher.requests.get", recorder)
+        fetcher = HithinkFetcher(api_key="test-key")
+
+        assert fetcher.get_stock_name("600519") is None
+
+    def test_get_stock_list_returns_code_name_frame(self, monkeypatch):
+        pages = [
+            [
+                _ticker_entry("600000.SH", "浦发银行"),
+                _ticker_entry("600519.SH", "贵州茅台"),
+            ]
+        ]
+        self._pages(monkeypatch, pages, page_size=10)
+        fetcher = HithinkFetcher(api_key="test-key")
+
+        df = fetcher.get_stock_list()
+
+        assert list(df.columns) == ["code", "name", "industry", "area", "market"]
+        assert len(df) == 2
+        assert df.loc[0, "code"] == "600000"
+        assert df.loc[0, "name"] == "浦发银行"
+
+    def test_get_stock_list_failure_returns_empty_frame(self, monkeypatch):
+        recorder = _RequestRecorder([_FakeResponse(_err(3001, "no data"))])
+        monkeypatch.setattr("data_provider.hithink_fetcher.requests.get", recorder)
+        fetcher = HithinkFetcher(api_key="test-key")
+
+        df = fetcher.get_stock_list()
+
+        assert df.empty
+        assert list(df.columns) == ["code", "name", "industry", "area", "market"]

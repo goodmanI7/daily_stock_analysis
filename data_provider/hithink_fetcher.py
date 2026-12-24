@@ -371,3 +371,80 @@ class HithinkFetcher(BaseFetcher):
             pre_close=safe_float(item.get("prev_price")),
             provider_timestamp=_ms_to_iso_utc(timestamp_ms),
         )
+
+    # ---------------------------------------------------------------
+    # Stock names / code table
+    # ---------------------------------------------------------------
+    def get_stock_name(self, stock_code: str) -> Optional[str]:
+        code = normalize_stock_code(stock_code or "")
+        if not code:
+            return None
+        names = self._get_name_map()
+        if not names:
+            return None
+        return names.get(code) or None
+
+    def get_stock_list(self) -> pd.DataFrame:
+        columns = ["code", "name", "industry", "area", "market"]
+        names = self._get_name_map()
+        if not names:
+            return pd.DataFrame(columns=columns)
+        rows = [
+            {"code": code, "name": name, "industry": "", "area": "", "market": ""}
+            for code, name in sorted(names.items())
+        ]
+        return pd.DataFrame(rows, columns=columns)
+
+    def _get_name_map(self) -> Optional[Dict[str, str]]:
+        """Return the cached {code: name} A-share map, refreshing when stale.
+
+        One full pull covers the market with 1-2 API calls (page size 10000).
+        On failure the previous cache (if any) is kept until the next TTL pass.
+        """
+        with self._name_cache_lock:
+            now = time.monotonic()
+            if self._name_cache and now - self._name_cache_loaded_at < _NAME_CACHE_TTL_SECONDS:
+                return self._name_cache
+
+            client = self._get_client()
+            if client is None:
+                return None
+
+            names: Dict[str, str] = {}
+            offset = 0
+            while True:
+                try:
+                    data = client.get(
+                        "/api/meta/tickers/list",
+                        {
+                            "asset_type": "a-share",
+                            "limit": _TICKERS_PAGE_SIZE,
+                            "offset": offset,
+                        },
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "[HithinkFetcher] tickers list fetch failed at offset=%s: %s",
+                        offset,
+                        exc,
+                    )
+                    return self._name_cache or None
+
+                items = data.get("item") or []
+                if not isinstance(items, list):
+                    break
+                for entry in items:
+                    if not isinstance(entry, dict):
+                        continue
+                    ticker = str(entry.get("ticker") or "").strip()
+                    name = str(entry.get("name") or "").strip()
+                    if ticker and name:
+                        names[ticker] = name
+                if len(items) < _TICKERS_PAGE_SIZE:
+                    break
+                offset += len(items)
+
+            if names:
+                self._name_cache = names
+                self._name_cache_loaded_at = now
+            return self._name_cache or None
