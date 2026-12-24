@@ -7,11 +7,19 @@ import os
 import unittest
 from unittest.mock import patch
 
+from src.config import Config
+
 
 class TestHithinkConfig(unittest.TestCase):
-    def test_env_parsing_defaults(self):
-        from src.config import Config
+    def tearDown(self):
+        Config.reset_instance()
 
+    @patch("src.config.setup_env")
+    @patch.object(Config, "_parse_litellm_yaml", return_value=[])
+    @patch.object(Config, "_parse_stock_email_groups", return_value=[])
+    def test_env_parsing_defaults(
+        self, _mock_parse_stock_email_groups, _mock_parse_litellm_yaml, _mock_setup_env
+    ):
         with patch.dict(os.environ, {}, clear=True):
             config = Config._load_from_env()
 
@@ -19,9 +27,12 @@ class TestHithinkConfig(unittest.TestCase):
         self.assertEqual(config.hithink_priority, 6)
         self.assertEqual(config.hithink_kline_adjust, "forward")
 
-    def test_env_parsing_explicit_values(self):
-        from src.config import Config
-
+    @patch("src.config.setup_env")
+    @patch.object(Config, "_parse_litellm_yaml", return_value=[])
+    @patch.object(Config, "_parse_stock_email_groups", return_value=[])
+    def test_env_parsing_explicit_values(
+        self, _mock_parse_stock_email_groups, _mock_parse_litellm_yaml, _mock_setup_env
+    ):
         env = {
             "HITHINK_FINANCE_API_KEY": "sk-fuyao-test",
             "HITHINK_PRIORITY": "1",
