@@ -40,6 +40,7 @@ _TRANSIENT_RETRY_ATTEMPTS = 2
 _TRANSIENT_BACKOFF_BASE_SECONDS = 1.0
 _TICKERS_PAGE_SIZE = 10000
 _NAME_CACHE_TTL_SECONDS = 24 * 3600.0
+_NAME_CACHE_FAILURE_THROTTLE_SECONDS = 300.0
 _CN_TZ = timezone(timedelta(hours=8))
 
 
@@ -197,6 +198,7 @@ class HithinkFetcher(BaseFetcher):
         self._client_lock = RLock()
         self._name_cache: Dict[str, str] = {}
         self._name_cache_loaded_at = 0.0
+        self._name_cache_failure_until = 0.0
         self._name_cache_lock = RLock()
 
     # ---------------------------------------------------------------
@@ -399,12 +401,15 @@ class HithinkFetcher(BaseFetcher):
         """Return the cached {code: name} A-share map, refreshing when stale.
 
         One full pull covers the market with 1-2 API calls (page size 10000).
-        On failure the previous cache (if any) is kept until the next TTL pass.
+        On failure the previous cache (if any) is kept, and further lookups are
+        throttled for 5 minutes before retrying the pull.
         """
         with self._name_cache_lock:
             now = time.monotonic()
             if self._name_cache and now - self._name_cache_loaded_at < _NAME_CACHE_TTL_SECONDS:
                 return self._name_cache
+            if now < self._name_cache_failure_until:
+                return self._name_cache or None
 
             client = self._get_client()
             if client is None:
@@ -428,6 +433,9 @@ class HithinkFetcher(BaseFetcher):
                         offset,
                         exc,
                     )
+                    self._name_cache_failure_until = (
+                        now + _NAME_CACHE_FAILURE_THROTTLE_SECONDS
+                    )
                     return self._name_cache or None
 
                 items = data.get("item") or []
@@ -436,7 +444,9 @@ class HithinkFetcher(BaseFetcher):
                 for entry in items:
                     if not isinstance(entry, dict):
                         continue
-                    ticker = str(entry.get("ticker") or "").strip()
+                    ticker = normalize_stock_code(
+                        str(entry.get("ticker") or entry.get("thscode") or "")
+                    )
                     name = str(entry.get("name") or "").strip()
                     if ticker and name:
                         names[ticker] = name
@@ -447,4 +457,5 @@ class HithinkFetcher(BaseFetcher):
             if names:
                 self._name_cache = names
                 self._name_cache_loaded_at = now
+                self._name_cache_failure_until = 0.0
             return self._name_cache or None

@@ -492,6 +492,45 @@ class TestStockNames:
 
         assert fetcher.get_stock_name("600519") is None
 
+    def test_fetch_failure_keeps_previous_cache(self, monkeypatch):
+        pages = [[_ticker_entry("600519.SH", "贵州茅台")]]
+        recorder = self._pages(monkeypatch, pages, page_size=10)
+        fetcher = HithinkFetcher(api_key="test-key")
+        assert fetcher.get_stock_name("600519") == "贵州茅台"
+
+        # Force TTL expiry so the next lookup attempts a full re-pull.
+        fetcher._name_cache_loaded_at = 0.0
+        recorder.responses.append(_FakeResponse(_err(1003, "bad asset type")))
+
+        assert fetcher.get_stock_name("600519") == "贵州茅台"
+        assert len(recorder.calls) == 2  # exactly one additional (failed) call
+
+    def test_failure_throttle_prevents_refetch_storm(self, monkeypatch):
+        pages = [[_ticker_entry("600519.SH", "贵州茅台")]]
+        recorder = self._pages(monkeypatch, pages, page_size=10)
+        fetcher = HithinkFetcher(api_key="test-key")
+        assert fetcher.get_stock_name("600519") == "贵州茅台"
+
+        # Force TTL expiry; the re-pull fails and starts the throttle window.
+        fetcher._name_cache_loaded_at = 0.0
+        recorder.responses.append(_FakeResponse(_err(1003, "bad asset type")))
+        assert fetcher.get_stock_name("600519") == "贵州茅台"
+
+        # Within the throttle window no HTTP call may happen: the recorder has
+        # no responses left, so any extra call raises "unexpected extra HTTP call".
+        assert fetcher.get_stock_name("600519") == "贵州茅台"
+        assert fetcher.get_stock_name("920002") is None
+        assert len(recorder.calls) == 2
+
+    def test_ticker_key_normalized(self, monkeypatch):
+        entry = _ticker_entry("600519.SH", "贵州茅台")
+        entry["ticker"] = "600519.SH"  # upstream ticker arrives suffixed
+        self._pages(monkeypatch, [[entry]], page_size=10)
+        fetcher = HithinkFetcher(api_key="test-key")
+
+        assert fetcher.get_stock_name("600519") == "贵州茅台"
+        assert fetcher.get_stock_name("sh600519") == "贵州茅台"
+
     def test_get_stock_list_returns_code_name_frame(self, monkeypatch):
         pages = [
             [
