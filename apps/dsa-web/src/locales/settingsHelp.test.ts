@@ -71,3 +71,30 @@ describe('Skill Outcome auto-weight settings help', () => {
     expect(enHelp).toContain('does not directly');
   });
 });
+
+describe('Hithink Financial-API settings help', () => {
+  it('documents the optional A-share fallback key in Chinese', () => {
+    const help = getSettingsHelpContent(
+      'settings.data_source.HITHINK_FINANCE_API_KEY',
+      undefined,
+      'zh',
+    );
+    const visibleCopy = flattenHelp(help);
+
+    expect(visibleCopy).toContain('fuyao.aicubes.cn/admin');
+    expect(visibleCopy).toContain('未配置');
+    expect(getFieldDescriptionZh('HITHINK_FINANCE_API_KEY')).toContain('兜底');
+  });
+
+  it('documents the optional A-share fallback key in English', () => {
+    const help = getSettingsHelpContent(
+      'settings.data_source.HITHINK_FINANCE_API_KEY',
+      undefined,
+      'en',
+    );
+    const visibleCopy = flattenHelp(help);
+
+    expect(visibleCopy).toContain('fuyao.aicubes.cn/admin');
+    expect(visibleCopy).toContain('unchanged');
+  });
+});

@@ -903,3 +903,48 @@ class TestFutuFieldsRegistered(unittest.TestCase):
             for field in category["fields"]
         }
         self.assertTrue({"FUTU_OPEND_HOST", "FUTU_OPEND_PORT", "FUTU_HK_REALTIME_SOURCE_PRIORITY"} <= keys)
+
+
+class TestHithinkFieldsRegistered(unittest.TestCase):
+    """Hithink config keys must be present in the registry."""
+
+    _HITHINK_KEYS = ("HITHINK_FINANCE_API_KEY", "HITHINK_PRIORITY", "HITHINK_KLINE_ADJUST")
+
+    def test_field_definitions_exist(self):
+        for key in self._HITHINK_KEYS:
+            field = get_field_definition(key)
+            self.assertEqual(field["category"], "data_source", f"{key} category")
+            self.assertNotEqual(
+                field["display_order"], 9000,
+                f"{key} should be explicitly registered, not inferred",
+            )
+
+    def test_api_key_is_sensitive_password(self):
+        field = get_field_definition("HITHINK_FINANCE_API_KEY")
+        self.assertTrue(field["is_sensitive"])
+        self.assertEqual(field["ui_control"], "password")
+        self.assertFalse(field["is_required"])
+
+    def test_priority_is_validated_number(self):
+        field = get_field_definition("HITHINK_PRIORITY")
+        self.assertEqual(field["ui_control"], "number")
+        self.assertEqual(field["data_type"], "integer")
+        self.assertEqual(field["validation"], {"min": 0, "max": 99})
+        self.assertEqual(field["default_value"], "6")
+
+    def test_kline_adjust_select_options(self):
+        field = get_field_definition("HITHINK_KLINE_ADJUST")
+        self.assertEqual(field["ui_control"], "select")
+        self.assertEqual(field["options"], ["none", "forward", "backward"])
+        self.assertEqual(field["default_value"], "forward")
+
+    def test_schema_response_includes_hithink(self):
+        schema = build_schema_response()
+        ds_cat = next(
+            (c for c in schema["categories"] if c["category"] == "data_source"),
+            None,
+        )
+        self.assertIsNotNone(ds_cat, "data_source category missing")
+        field_keys = {f["key"] for f in ds_cat["fields"]}
+        for key in self._HITHINK_KEYS:
+            self.assertIn(key, field_keys, f"{key} missing from schema response")
