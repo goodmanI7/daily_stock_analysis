@@ -1,0 +1,105 @@
+# -*- coding: utf-8 -*-
+"""Config-layer tests for the Hithink Financial-API provider."""
+
+from __future__ import annotations
+
+import os
+import unittest
+from unittest.mock import patch
+
+
+class TestHithinkConfig(unittest.TestCase):
+    def test_env_parsing_defaults(self):
+        from src.config import Config
+
+        with patch.dict(os.environ, {}, clear=True):
+            config = Config._load_from_env()
+
+        self.assertIsNone(config.hithink_api_key)
+        self.assertEqual(config.hithink_priority, 6)
+        self.assertEqual(config.hithink_kline_adjust, "forward")
+
+    def test_env_parsing_explicit_values(self):
+        from src.config import Config
+
+        env = {
+            "HITHINK_FINANCE_API_KEY": "sk-fuyao-test",
+            "HITHINK_PRIORITY": "1",
+            "HITHINK_KLINE_ADJUST": "none",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            config = Config._load_from_env()
+
+        self.assertEqual(config.hithink_api_key, "sk-fuyao-test")
+        self.assertEqual(config.hithink_priority, 1)
+        self.assertEqual(config.hithink_kline_adjust, "none")
+
+    def test_invalid_adjust_falls_back_to_forward(self):
+        from src.config import normalize_hithink_kline_adjust
+
+        self.assertEqual(normalize_hithink_kline_adjust("bogus"), "forward")
+        self.assertEqual(normalize_hithink_kline_adjust(None), "forward")
+        self.assertEqual(normalize_hithink_kline_adjust("BACKWARD"), "backward")
+
+    def test_hithink_key_appends_realtime_fallback_position(self):
+        from src.config import Config
+
+        env = {"HITHINK_FINANCE_API_KEY": "sk-fuyao-test"}
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(
+                Config._resolve_realtime_source_priority(),
+                "tencent,akshare_sina,efinance,akshare_em,hithink",
+            )
+
+    def test_hithink_appends_after_existing_paid_injections(self):
+        from src.config import Config
+
+        env = {
+            "HITHINK_FINANCE_API_KEY": "sk-fuyao-test",
+            "TICKPLUS_API_KEY": "tp-test",
+            "TUSHARE_TOKEN": "ts-test",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(
+                Config._resolve_realtime_source_priority(),
+                "tickplus,tushare,tencent,akshare_sina,efinance,akshare_em,hithink",
+            )
+
+    def test_explicit_priority_overrides_auto_injection(self):
+        from src.config import Config
+
+        env = {
+            "HITHINK_FINANCE_API_KEY": "sk-fuyao-test",
+            "REALTIME_SOURCE_PRIORITY": "tencent,akshare_sina",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(
+                Config._resolve_realtime_source_priority(),
+                "tencent,akshare_sina",
+            )
+
+    def test_no_key_leaves_default_priority_unchanged(self):
+        from src.config import Config
+
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(
+                Config._resolve_realtime_source_priority(),
+                "tencent,akshare_sina,efinance,akshare_em",
+            )
+
+    def test_explicit_hithink_not_duplicated(self):
+        from src.config import Config
+
+        env = {
+            "HITHINK_FINANCE_API_KEY": "sk-fuyao-test",
+            "REALTIME_SOURCE_PRIORITY": "hithink,tencent",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(
+                Config._resolve_realtime_source_priority(),
+                "hithink,tencent",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

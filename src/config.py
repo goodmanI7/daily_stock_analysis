@@ -136,6 +136,7 @@ AGENT_BACKEND_REMOVED_MESSAGE = (
     "独立 Codex CLI 普通报告不受本项移除影响。"
 )
 TICKFLOW_KLINE_ADJUST_VALUES = {"none", "forward", "backward", "forward_additive", "backward_additive"}
+HITHINK_KLINE_ADJUST_VALUES = ("none", "forward", "backward")
 # 沪深300 / 中证500 / 创业板 / 红利低波 / 纳指 / 黄金；防守资产为货币 ETF
 DEFAULT_ETF_ROTATION_POOL = ("510300", "510500", "159915", "512890", "513100", "518880")
 DEFAULT_ETF_ROTATION_SAFE_ASSET = "511880"
@@ -192,6 +193,18 @@ def normalize_tickflow_kline_adjust(value: Optional[str]) -> str:
         value,
     )
     return "none"
+
+
+def normalize_hithink_kline_adjust(value: Optional[str]) -> str:
+    """Normalize Hithink daily K-line adjustment mode."""
+    normalized = (value or "forward").strip().lower()
+    if normalized in HITHINK_KLINE_ADJUST_VALUES:
+        return normalized
+    logger.warning(
+        "Invalid HITHINK_KLINE_ADJUST=%r; falling back to forward",
+        value,
+    )
+    return "forward"
 
 
 def parse_prompt_cache_diagnostics_level(value: Optional[str]) -> str:
@@ -1366,6 +1379,9 @@ class Config:
     tickplus_priority: int = 0
     tickflow_api_key: Optional[str] = None
     tickflow_kline_adjust: str = "none"
+    hithink_api_key: Optional[str] = None
+    hithink_priority: int = 6
+    hithink_kline_adjust: str = "forward"
     tickflow_priority: int = 2
     tickflow_batch_daily_enabled: bool = True
     tickflow_batch_size: int = 100
@@ -2331,6 +2347,9 @@ class Config:
             tickplus_priority=parse_env_int(os.getenv('TICKPLUS_PRIORITY'), 0, field_name='TICKPLUS_PRIORITY', minimum=0),
             tickflow_api_key=os.getenv('TICKFLOW_API_KEY'),
             tickflow_kline_adjust=normalize_tickflow_kline_adjust(os.getenv('TICKFLOW_KLINE_ADJUST')),
+            hithink_api_key=os.getenv('HITHINK_FINANCE_API_KEY'),
+            hithink_priority=parse_env_int(os.getenv('HITHINK_PRIORITY'), 6, field_name='HITHINK_PRIORITY', minimum=0),
+            hithink_kline_adjust=normalize_hithink_kline_adjust(os.getenv('HITHINK_KLINE_ADJUST')),
             tickflow_priority=parse_env_int(os.getenv('TICKFLOW_PRIORITY'), 2, field_name='TICKFLOW_PRIORITY', minimum=0),
             tickflow_batch_daily_enabled=parse_env_bool(os.getenv('TICKFLOW_BATCH_DAILY_ENABLED'), default=True),
             tickflow_batch_size=parse_env_int(os.getenv('TICKFLOW_BATCH_SIZE'), 100, field_name='TICKFLOW_BATCH_SIZE', minimum=1),
@@ -3702,9 +3721,12 @@ class Config:
         """
         Resolve realtime source priority with configured paid-provider injection.
 
-        When TUSHARE_TOKEN is configured but REALTIME_SOURCE_PRIORITY is not
-        explicitly set, automatically prepend 'tushare' to the default priority
-        so that the paid data source is utilized for realtime quotes as well.
+        When TUSHARE_TOKEN / TICKPLUS_API_KEY is configured but
+        REALTIME_SOURCE_PRIORITY is not explicitly set, prepend those paid
+        sources so they lead the realtime chain. When
+        HITHINK_FINANCE_API_KEY is configured, append 'hithink' at the tail
+        as an official last-resort fallback (distinct from the paid-first
+        injection above) unless the resolved chain already contains it.
         """
         explicit = os.getenv('REALTIME_SOURCE_PRIORITY')
         default_priority = 'tencent,akshare_sina,efinance,akshare_em'
@@ -3715,21 +3737,25 @@ class Config:
 
         if os.getenv('TICKPLUS_API_KEY', '').strip():
             tushare = 'tushare,' if os.getenv('TUSHARE_TOKEN', '').strip() else ''
-            return f'tickplus,{tushare}{default_priority}'
-
-        tushare_token = os.getenv('TUSHARE_TOKEN', '').strip()
-        if tushare_token:
+            resolved = f'tickplus,{tushare}{default_priority}'
+        elif os.getenv('TUSHARE_TOKEN', '').strip():
             # Token configured but no explicit priority override
-            # Prepend tushare so the paid source is tried first
             import logging
             logger = logging.getLogger(__name__)
             resolved = f'tushare,{default_priority}'
             logger.info(
                 f"TUSHARE_TOKEN detected, auto-injecting tushare into realtime priority: {resolved}"
             )
-            return resolved
+        else:
+            resolved = default_priority
 
-        return default_priority
+        if os.getenv('HITHINK_FINANCE_API_KEY', '').strip():
+            parts = [p.strip() for p in resolved.split(',') if p.strip()]
+            if 'hithink' not in parts:
+                parts.append('hithink')
+            resolved = ','.join(parts)
+
+        return resolved
 
     @staticmethod
     def _resolve_llm_transport_mode() -> str:
