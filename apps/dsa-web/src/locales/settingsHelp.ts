@@ -318,7 +318,7 @@ const settingsHelpZhCN: SettingsHelpMap = {
   },
   'settings.data_source.HITHINK_FINANCE_API_KEY': {
     title: '同花顺（Hithink）API Key',
-    summary: '启用同花顺 Financial-API 官方兜底数据源：A 股日 K、实时快照与股票名称。',
+    summary: '启用同花顺 Financial-API 官方数据源：A 股日 K、实时快照、股票名称与资讯（个股新闻/公告/A股快讯）。',
     usage: '在 fuyao.aicubes.cn/admin 获取 API Key 后填入；未配置时系统继续使用现有免费数据源，行为完全不变。',
     valueNotes: ['该 Key 是可选兜底项，默认排在免费数据源之后，仅在它们全部失败时消耗配额。', '官方服务仅覆盖 A 股个股（沪/深/北交所），不含 ETF、指数、港股与美股。'],
     impact: ['影响 A 股日 K、实时行情与股票名称在免费源全部失败时的可用性。'],
@@ -339,6 +339,14 @@ const settingsHelpZhCN: SettingsHelpMap = {
     valueNotes: ['前复权价格与大多数技术分析口径一致。'],
     impact: ['影响基于同花顺日 K 计算的均线、涨跌幅等技术指标口径。'],
     notes: ['一般保持默认 forward 即可。'],
+  },
+  'settings.data_source.HITHINK_NEWS_ENABLED': {
+    title: '同花顺资讯开关',
+    summary: '启用同花顺资讯渠道：A 股个股新闻与公告优先取同花顺结构化资讯，A股快讯前置到市场综述。',
+    usage: '默认开启；需配置 HITHINK_FINANCE_API_KEY。设为 false 时个股新闻与市场快讯全部回退网页搜索链，行情兜底不受影响。',
+    valueNotes: ['关闭后不消耗同花顺资讯配额，日 K / 实时快照兜底能力保持不变。'],
+    impact: ['影响 A 股个股新闻证据的来源优先级与市场综述新闻列表。'],
+    notes: ['该开关只控制资讯；行情数据源的启用仍由 HITHINK_FINANCE_API_KEY 决定。'],
   },
   'settings.data_source.MX_PRIORITY': {
     title: '妙想数据源优先级',
@@ -1715,7 +1723,7 @@ const settingsHelpEnUS: SettingsHelpMap = {
   },
   'settings.data_source.HITHINK_FINANCE_API_KEY': {
     title: 'Hithink Financial-API Key',
-    summary: 'Enables the official Hithink (同花顺) Financial-API fallback provider: A-share daily K-lines, realtime snapshot quotes, and stock names.',
+    summary: 'Enables the official Hithink (同花顺) Financial-API provider: A-share daily K-lines, realtime snapshot quotes, stock names, and news (per-stock timeline/notices plus A-share flash news).',
     usage: 'Get an API key at fuyao.aicubes.cn/admin and paste it here. When empty, the system keeps using existing free data sources and behavior stays unchanged.',
     valueNotes: ['Optional fallback key: it sits behind the free crawlers by default and only spends quota when they all fail.', 'The official service covers A-share stocks only (SH/SZ/BJ); no ETFs, indices, HK, or US quotes.'],
     impact: ['Affects A-share daily K-line, realtime quote, and stock-name availability when all free sources fail.'],
@@ -1736,6 +1744,14 @@ const settingsHelpEnUS: SettingsHelpMap = {
     valueNotes: ['Forward-adjusted prices align with most technical-analysis baselines.'],
     impact: ['Affects moving averages, price changes, and other indicators calculated from Hithink daily K-lines.'],
     notes: ['Keep the default forward for most setups.'],
+  },
+  'settings.data_source.HITHINK_NEWS_ENABLED': {
+    title: 'Hithink News Enabled',
+    summary: 'Enables the Hithink information channel: A-share per-stock news and notices become the priority source, and A-share flash news is prepended to market review.',
+    usage: 'On by default; requires HITHINK_FINANCE_API_KEY. Set to false to send stock news and market flash news back to the web-search chain; quote fallback is unaffected.',
+    valueNotes: ['Disabling stops Hithink news quota usage while daily K-line / realtime fallback stays intact.'],
+    impact: ['Affects the source priority of A-share stock news evidence and the market review news list.'],
+    notes: ['This switch only controls news; market data still requires HITHINK_FINANCE_API_KEY.'],
   },
   'settings.data_source.MX_PRIORITY': {
     title: 'MiaoXiang Provider Priority',

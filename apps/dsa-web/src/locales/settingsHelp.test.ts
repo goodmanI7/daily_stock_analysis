@@ -83,7 +83,8 @@ describe('Hithink Financial-API settings help', () => {
 
     expect(visibleCopy).toContain('fuyao.aicubes.cn/admin');
     expect(visibleCopy).toContain('未配置');
-    expect(getFieldDescriptionZh('HITHINK_FINANCE_API_KEY')).toContain('兜底');
+    expect(getFieldDescriptionZh('HITHINK_FINANCE_API_KEY')).toContain('资讯');
+    expect(getFieldDescriptionZh('HITHINK_FINANCE_API_KEY')).toContain('回退链');
   });
 
   it('documents the optional A-share fallback key in English', () => {
@@ -96,5 +97,30 @@ describe('Hithink Financial-API settings help', () => {
 
     expect(visibleCopy).toContain('fuyao.aicubes.cn/admin');
     expect(visibleCopy).toContain('unchanged');
+  });
+
+  it('documents the news toggle in Chinese', () => {
+    const help = getSettingsHelpContent(
+      'settings.data_source.HITHINK_NEWS_ENABLED',
+      undefined,
+      'zh',
+    );
+    const visibleCopy = flattenHelp(help);
+
+    expect(visibleCopy).toContain('资讯');
+    expect(visibleCopy).toContain('false');
+    expect(getFieldDescriptionZh('HITHINK_NEWS_ENABLED')).toContain('快讯');
+  });
+
+  it('documents the news toggle in English', () => {
+    const help = getSettingsHelpContent(
+      'settings.data_source.HITHINK_NEWS_ENABLED',
+      undefined,
+      'en',
+    );
+    const visibleCopy = flattenHelp(help);
+
+    expect(visibleCopy).toContain('flash news');
+    expect(visibleCopy).toContain('false');
   });
 });
