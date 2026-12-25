@@ -3,11 +3,18 @@
 
 from __future__ import annotations
 
+from concurrent.futures import CancelledError
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 import src.services.hithink_news as hithink_news
+from src.core.stock_execution_context import (
+    StockCancellationToken,
+    set_current_stock_cancellation,
+)
 from src.search_service import SearchResponse, SearchResult, SearchService
 
 CN_TZ = timezone(timedelta(hours=8))
@@ -384,6 +391,30 @@ class TestSearchStockNewsHithinkBranch:
         inflight = getattr(service, "_cache_inflight", None)
         assert inflight is not None, "reservation map not found"
         assert not any(key for key in inflight if "600519" in str(key))
+
+    def test_cancellation_during_hithink_branch_releases_reservation(self, monkeypatch):
+        service = _service()
+        token = StockCancellationToken()
+        previous = set_current_stock_cancellation(token)
+        try:
+            def gate_then_cancel(config=None):
+                token.request_cancel()
+                return True
+
+            def unexpected_fetch(*args, **kwargs):
+                raise AssertionError("fetch must not be reached when cancelled")
+
+            monkeypatch.setattr(hithink_news, "hithink_news_available", gate_then_cancel)
+            monkeypatch.setattr(hithink_news, "fetch_stock_news_response", unexpected_fetch)
+
+            with pytest.raises(CancelledError):
+                service.search_stock_news("600519", "贵州茅台", max_results=5)
+
+            inflight = getattr(service, "_cache_inflight", None)
+            assert inflight is not None
+            assert not any("600519" in str(key) for key in inflight)
+        finally:
+            set_current_stock_cancellation(previous)
 
     def test_post_fetch_chain_error_falls_through(self, monkeypatch):
         service = _service()

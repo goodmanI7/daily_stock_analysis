@@ -4471,25 +4471,27 @@ class SearchService:
             )
             return cached
 
-        # Hithink native news source (opt-in priority source for A-shares):
-        # structured per-stock timeline + notices with zero query noise.
-        # Any failure or empty result falls through to the web engines.
-        hithink_response = self._fetch_hithink_stock_news(
-            stock_code,
-            query=query,
-            search_days=search_days,
-            provider_max_results=provider_max_results,
-            max_results=max_results,
-        )
-        if hithink_response is not None and hithink_response.results:
-            # Cache before releasing: waiters consume the value via
-            # _get_cached as soon as _release_cache_fill sets the event.
-            self._put_cache(cache_key, hithink_response)
-            if cache_owner and cache_event is not None:
-                self._release_cache_fill(cache_key, cache_event)
-            return hithink_response
-
         try:
+            # Hithink native news source (opt-in priority source for A-shares):
+            # structured per-stock timeline + notices with zero query noise.
+            # Any failure or empty result falls through to the web engines.
+            # Runs inside the try so a cancellation raise here still releases
+            # the cache reservation via the finally below.
+            hithink_response = self._fetch_hithink_stock_news(
+                stock_code,
+                query=query,
+                search_days=search_days,
+                provider_max_results=provider_max_results,
+                max_results=max_results,
+            )
+            if hithink_response is not None and hithink_response.results:
+                # Cache before releasing: waiters consume the value via
+                # _get_cached as soon as _release_cache_fill sets the event.
+                self._put_cache(cache_key, hithink_response)
+                if cache_owner and cache_event is not None:
+                    self._release_cache_fill(cache_key, cache_event)
+                return hithink_response
+
             # 依次尝试各个搜索引擎（若过滤后为空，继续尝试下一引擎）
             had_provider_success = False
             best_ranked_response: Optional[SearchResponse] = None
