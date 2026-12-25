@@ -545,15 +545,28 @@ class TestMarketReviewFlashPrepend:
             config=_enabled_config(),
         )
 
-        def must_not_run(**kwargs):
-            raise AssertionError("flash fetch must not run for non-cn region")
-
-        monkeypatch.setattr(hithink_news, "fetch_flash_news_results", must_not_run)
+        # Leak-detecting stub: returns a flash item instead of raising, so the
+        # production `except Exception` cannot neutralize this check. If the
+        # `if self.region == "cn":` gate is removed, the flash item leaks into
+        # the returned news and the assertion below fails.
+        flash = SearchResult(
+            title="快讯A",
+            snippet="s",
+            url="https://f/1",
+            source="同花顺快讯",
+            published_date=_today_cn(),
+        )
+        monkeypatch.setattr(
+            hithink_news, "fetch_flash_news_results", lambda **kwargs: [flash]
+        )
 
         news = analyzer.search_market_news()
 
-        # Flash fetch must not run for non-cn; only web results remain.
+        # Flash news must not leak into non-cn regions; only web results remain.
         # (cn/us profiles carry 3 news queries, so expect one result each.)
+        assert not any(
+            item.source == "同花顺快讯" for item in news
+        ), "flash leaked into non-cn region"
         assert [item.title for item in news] == ["web market news"] * 3
 
     def test_flash_failure_keeps_web_news(self, monkeypatch):
