@@ -320,8 +320,8 @@ const settingsHelpZhCN: SettingsHelpMap = {
     title: '同花顺（Hithink）API Key',
     summary: '启用同花顺 Financial-API 官方数据源：A 股日 K、实时快照、股票名称与资讯（个股新闻/公告/A股快讯）。',
     usage: '在 fuyao.aicubes.cn/admin 获取 API Key 后填入；未配置时系统继续使用现有免费数据源，行为完全不变。',
-    valueNotes: ['该 Key 是可选兜底项，默认排在免费数据源之后，仅在它们全部失败时消耗配额。', '官方服务仅覆盖 A 股个股（沪/深/北交所），不含 ETF、指数、港股与美股。'],
-    impact: ['影响 A 股日 K、实时行情与股票名称在免费源全部失败时的可用性。'],
+    valueNotes: ['资讯为优先源：启用同花顺资讯后，个股新闻/公告/A股快讯优先消耗配额；日 K、实时快照与股票名称仍默认排在免费数据源之后，仅在它们全部失败时消耗配额。', '官方服务仅覆盖 A 股个股（沪/深/北交所），不含 ETF、指数、港股与美股。'],
+    impact: ['影响 A 股日 K、实时行情与股票名称在免费源全部失败时的可用性，以及资讯（个股新闻/公告/A股快讯）的来源优先级与配额消耗。'],
     notes: ['不要在 issue、日志或截图中暴露真实 Key。'],
   },
   'settings.data_source.HITHINK_PRIORITY': {
@@ -1725,8 +1725,8 @@ const settingsHelpEnUS: SettingsHelpMap = {
     title: 'Hithink Financial-API Key',
     summary: 'Enables the official Hithink (同花顺) Financial-API provider: A-share daily K-lines, realtime snapshot quotes, stock names, and news (per-stock timeline/notices plus A-share flash news).',
     usage: 'Get an API key at fuyao.aicubes.cn/admin and paste it here. When empty, the system keeps using existing free data sources and behavior stays unchanged.',
-    valueNotes: ['Optional fallback key: it sits behind the free crawlers by default and only spends quota when they all fail.', 'The official service covers A-share stocks only (SH/SZ/BJ); no ETFs, indices, HK, or US quotes.'],
-    impact: ['Affects A-share daily K-line, realtime quote, and stock-name availability when all free sources fail.'],
+    valueNotes: ['News is the priority source: with Hithink news enabled, per-stock news/notices and A-share flash news spend quota first; daily K-lines, realtime snapshots and stock names still sit behind the free crawlers and only spend quota when they all fail.', 'The official service covers A-share stocks only (SH/SZ/BJ); no ETFs, indices, HK, or US quotes.'],
+    impact: ['Affects A-share daily K-line, realtime quote, and stock-name availability when all free sources fail, plus the source priority and quota spend of news (per-stock news/notices and A-share flash news).'],
     notes: ['Do not expose real keys in issues, logs, or screenshots.'],
   },
   'settings.data_source.HITHINK_PRIORITY': {
