@@ -908,7 +908,12 @@ class TestFutuFieldsRegistered(unittest.TestCase):
 class TestHithinkFieldsRegistered(unittest.TestCase):
     """Hithink config keys must be present in the registry."""
 
-    _HITHINK_KEYS = ("HITHINK_FINANCE_API_KEY", "HITHINK_PRIORITY", "HITHINK_KLINE_ADJUST")
+    _HITHINK_KEYS = (
+        "HITHINK_FINANCE_API_KEY",
+        "HITHINK_PRIORITY",
+        "HITHINK_KLINE_ADJUST",
+        "HITHINK_NEWS_ENABLED",
+    )
 
     def test_field_definitions_exist(self):
         for key in self._HITHINK_KEYS:
@@ -937,6 +942,18 @@ class TestHithinkFieldsRegistered(unittest.TestCase):
         self.assertEqual(field["ui_control"], "select")
         self.assertEqual(field["options"], ["none", "forward", "backward"])
         self.assertEqual(field["default_value"], "forward")
+
+    def test_news_enabled_is_switch_defaulting_true(self):
+        field = get_field_definition("HITHINK_NEWS_ENABLED")
+        self.assertEqual(field["ui_control"], "switch")
+        self.assertEqual(field["data_type"], "boolean")
+        self.assertEqual(field["default_value"], "true")
+        self.assertFalse(field["is_sensitive"])
+        self.assertEqual(field["category"], "data_source")
+
+    def test_api_key_description_mentions_news(self):
+        field = get_field_definition("HITHINK_FINANCE_API_KEY")
+        self.assertIn("news", field["description"].lower())
 
     def test_schema_response_includes_hithink(self):
         schema = build_schema_response()

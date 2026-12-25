@@ -821,7 +821,7 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
     },
     "HITHINK_FINANCE_API_KEY": {
         "title": "Hithink Financial-API Key",
-        "description": "API key for the optional Hithink (同花顺) Financial-API A-share fallback provider: daily K-lines, realtime snapshot quotes, and stock name lookup. Leave empty to keep the existing data source chain unchanged.",
+        "description": "API key for the optional Hithink (同花顺) Financial-API A-share provider: daily K-lines, realtime snapshot quotes, stock name lookup, and (with HITHINK_NEWS_ENABLED) per-stock news/notices plus A-share flash news. Leave empty to keep the existing data source chain unchanged.",
         "category": "data_source",
         "data_type": "string",
         "ui_control": "password",
@@ -860,6 +860,20 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "options": ["none", "forward", "backward"],
         "validation": {},
         "display_order": 28,
+    },
+    "HITHINK_NEWS_ENABLED": {
+        "title": "Hithink News Enabled",
+        "description": "Enable the Hithink (同花顺) information channel: per-stock news timeline and notices become the priority source for A-share stock news, and A-share flash news is prepended to market review. Requires HITHINK_FINANCE_API_KEY; web search engines remain the fallback.",
+        "category": "data_source",
+        "data_type": "boolean",
+        "ui_control": "switch",
+        "is_sensitive": False,
+        "is_required": False,
+        "is_editable": True,
+        "default_value": "true",
+        "options": [],
+        "validation": {},
+        "display_order": 29,
     },
     "TICKFLOW_API_KEY": {
         "title": "TickFlow API Key",
@@ -5073,6 +5087,11 @@ _FIELD_HELP_METADATA: Dict[str, Dict[str, Any]] = {
     "HITHINK_KLINE_ADJUST": {
         "help_key": "settings.data_source.HITHINK_KLINE_ADJUST",
         "examples": ["HITHINK_KLINE_ADJUST=forward"],
+        "docs": _DOC_FULL_GUIDE_DATA_SOURCE,
+    },
+    "HITHINK_NEWS_ENABLED": {
+        "help_key": "settings.data_source.HITHINK_NEWS_ENABLED",
+        "examples": ["HITHINK_NEWS_ENABLED=true"],
         "docs": _DOC_FULL_GUIDE_DATA_SOURCE,
     },
     "TICKFLOW_API_KEY": {
