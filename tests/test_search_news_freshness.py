@@ -54,6 +54,16 @@ def _response(results) -> SearchResponse:
 class SearchNewsFreshnessTestCase(unittest.TestCase):
     """Tests for strategy window and strict published_date filtering."""
 
+    def setUp(self) -> None:
+        # The Hithink native priority branch reads the real global config;
+        # keep these web-chain tests independent of the machine's .env key.
+        availability = patch(
+            "src.services.hithink_news.hithink_news_available",
+            return_value=False,
+        )
+        availability.start()
+        self.addCleanup(availability.stop)
+
     def _create_service_with_mock_provider(
         self,
         *,

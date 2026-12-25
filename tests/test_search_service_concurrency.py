@@ -130,6 +130,15 @@ class SearchServiceConcurrencyTestCase(unittest.TestCase):
         self.assertEqual(sum(provider._key_usage.values()), 2)
 
     def test_search_stock_news_coalesces_concurrent_cache_fill(self):
+        # The Hithink native priority branch reads the real global config;
+        # keep this coalescing test independent of the machine's .env key.
+        availability = patch(
+            "src.services.hithink_news.hithink_news_available",
+            return_value=False,
+        )
+        availability.start()
+        self.addCleanup(availability.stop)
+
         service = SearchService(
             searxng_public_instances_enabled=False,
             news_max_age_days=3,
