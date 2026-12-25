@@ -207,6 +207,7 @@ _CN_REALTIME_SOURCES = {
     "tushare",
     "tickplus",
     "tickflow",
+    "hithink",
     "futu",
 }
 
@@ -425,6 +426,12 @@ class DataCapabilityService:
                 provider for provider in hk_realtime_priority if provider != "futu"
             ]
 
+        news_events_sources = ["intelligence", "search"]
+        if bool(getattr(self.config, "hithink_api_key", None)) and bool(
+            getattr(self.config, "hithink_news_enabled", True)
+        ):
+            news_events_sources.insert(1, "hithink")
+
         return [
             self._priority_view(
                 "cn.realtime",
@@ -470,9 +477,9 @@ class DataCapabilityService:
             ),
             self._priority_view(
                 "news.events",
-                ["intelligence", "search"],
+                news_events_sources,
                 "IntelligenceSource/SearchService",
-                known_sources={"intelligence", "search"},
+                known_sources={"intelligence", "hithink", "search"},
             ),
         ]
 
@@ -1128,7 +1135,7 @@ class DataCapabilityService:
         provider_name = _REALTIME_SOURCE_PROVIDER.get(token, token)
         provider = provider_map.get(provider_name)
         if provider is None:
-            if token in {"intelligence", "search"}:
+            if token in {"intelligence", "search", "hithink"}:
                 return "ok"
             return "unknown"
         return str(provider.get("status") or "unknown")

@@ -462,6 +462,14 @@ class TestAnspireIntegration(unittest.TestCase):
         if not keys:
             raise unittest.SkipTest("ANSPIRE_API_KEYS is not configured")
         cls.keys = keys
+        # Machine .env may hold a real Hithink key; keep this network test on the
+        # web/Anspire chain regardless of the local Hithink configuration.
+        availability = patch(
+            "src.services.hithink_news.hithink_news_available",
+            return_value=False,
+        )
+        availability.start()
+        cls.addClassCleanup(availability.stop)
 
     def test_real_api_call_stock_news(self):
         service = SearchService(anspire_keys=self.keys, searxng_public_instances_enabled=False)

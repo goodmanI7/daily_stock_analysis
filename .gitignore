@@ -91,3 +91,8 @@ static/
 /apps/dsa-desktop/node_modules/
 /node_modules/
 docs/specs/
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+.todo-task/
+docs/

@@ -2490,6 +2490,7 @@ class NotificationService(
         "sina": {"zh": "新浪财经", "en": "Sina Finance"},
         "stooq": {"zh": "Stooq", "en": "Stooq"},
         "longbridge": {"zh": "长桥", "en": "Longbridge"},
+        "hithink": {"zh": "同花顺财经", "en": "Hithink Finance"},
         "fallback": {"zh": "降级兜底", "en": "Fallback"},
     }
 

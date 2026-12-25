@@ -146,6 +146,12 @@ def test_event_evidence_reaches_llm_then_existing_risk_overlay_and_history(scree
 
 
 def test_real_search_retrieval_time_survives_cache_prompt_response_and_history(screening_run, monkeypatch):
+    # The Hithink native priority branch reads the real global config;
+    # keep this retrieval-time test independent of the machine's .env key.
+    monkeypatch.setattr(
+        "src.services.hithink_news.hithink_news_available",
+        lambda config=None: False,
+    )
     search = SearchService(bocha_keys=["test-key"], searxng_public_instances_enabled=False)
     monkeypatch.setattr(screening_service, "_get_dsa_search_service", lambda: search)
     acquired = datetime.now(timezone.utc)

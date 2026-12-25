@@ -85,6 +85,12 @@ def _provider(overview, name: str):
     return next(item for item in overview["providers"] if item["name"] == name)
 
 
+def _priority(overview, scenario: str):
+    return next(
+        item for item in overview["priorities"] if item["scenario"] == scenario
+    )
+
+
 def test_overview_marks_tickflow_priority_gap_without_leaking_secret() -> None:
     manager = _FetcherManager([
         _Fetcher("AkshareFetcher", 1, available=True),
@@ -1061,3 +1067,36 @@ def test_data_capability_api_paths_return_valid_contract() -> None:
     assert capabilities_response.status_code == 200
     assert overview_response.json() == overview_payload
     assert capabilities_response.json() == overview_payload
+
+
+def test_news_events_priority_includes_hithink_when_configured() -> None:
+    service = DataCapabilityService(
+        config=_config(hithink_api_key="sk-fuyao-test", hithink_news_enabled=True),
+        fetcher_manager=_FetcherManager([]),
+    )
+
+    overview = service.get_overview()
+
+    view = _priority(overview, "news.events")
+    assert view["providers"] == ["intelligence", "hithink", "search"]
+    assert view["warnings"] == []
+
+
+def test_news_events_priority_omits_hithink_when_disabled_or_unconfigured() -> None:
+    disabled = DataCapabilityService(
+        config=_config(hithink_api_key="sk-fuyao-test", hithink_news_enabled=False),
+        fetcher_manager=_FetcherManager([]),
+    ).get_overview()
+    assert _priority(disabled, "news.events")["providers"] == [
+        "intelligence",
+        "search",
+    ]
+
+    unconfigured = DataCapabilityService(
+        config=_config(hithink_api_key=None, hithink_news_enabled=True),
+        fetcher_manager=_FetcherManager([]),
+    ).get_overview()
+    assert _priority(unconfigured, "news.events")["providers"] == [
+        "intelligence",
+        "search",
+    ]
