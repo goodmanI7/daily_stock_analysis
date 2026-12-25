@@ -15,6 +15,7 @@ from src.core.stock_execution_context import (
     StockCancellationToken,
     set_current_stock_cancellation,
 )
+from src.market_analyzer import MarketAnalyzer
 from src.search_service import SearchResponse, SearchResult, SearchService
 
 CN_TZ = timezone(timedelta(hours=8))
@@ -454,6 +455,135 @@ class TestSearchStockNewsHithinkBranch:
         inflight = getattr(service, "_cache_inflight", None)
         if inflight is not None:
             assert not any(key for key in inflight if "600519" in str(key))
+
+
+class TestFetchFlashNewsResults:
+    def test_converts_flash_items_to_search_results(self):
+        fetcher = SimpleNamespace(
+            get_flash_news_items=lambda **kw: [
+                {
+                    "title": "快讯A",
+                    "summary": "s",
+                    "source": "同花顺快讯",
+                    "published_date": _today_cn(),
+                    "url": "https://f/1",
+                }
+            ]
+        )
+        with patch.object(
+            hithink_news, "get_hithink_news_fetcher", return_value=fetcher
+        ):
+            results = hithink_news.fetch_flash_news_results(
+                max_items=20, window_hours=24, config=_enabled_config()
+            )
+
+        assert len(results) == 1
+        assert results[0].title == "快讯A"
+        assert results[0].source == "同花顺快讯"
+
+    def test_failure_returns_empty_list(self):
+        def boom(**kwargs):
+            raise RuntimeError("flash down")
+
+        fetcher = SimpleNamespace(get_flash_news_items=boom)
+        with patch.object(
+            hithink_news, "get_hithink_news_fetcher", return_value=fetcher
+        ):
+            assert (
+                hithink_news.fetch_flash_news_results(config=_enabled_config()) == []
+            )
+
+    def test_disabled_returns_empty_list(self):
+        assert (
+            hithink_news.fetch_flash_news_results(
+                config=_enabled_config(hithink_news_enabled=False)
+            )
+            == []
+        )
+
+
+def _market_stub(result_titles=("web market news",)):
+    web_results = [
+        SearchResult(title=title, snippet="s", url="u", source="web")
+        for title in result_titles
+    ]
+
+    class _Stub:
+        is_available = True
+
+        def search_stock_news(self, *args, **kwargs):
+            return SearchResponse(query="q", results=web_results, provider="FakeEngine")
+
+    return _Stub()
+
+
+class TestMarketReviewFlashPrepend:
+    def test_cn_market_review_prepends_flash_news(self, monkeypatch):
+        analyzer = MarketAnalyzer(
+            search_service=_market_stub(),
+            analyzer=None,
+            region="cn",
+            config=_enabled_config(),
+        )
+        flash = SearchResult(
+            title="快讯A", snippet="s", url="u", source="同花顺快讯"
+        )
+        monkeypatch.setattr(
+            hithink_news, "fetch_flash_news_results", lambda **kwargs: [flash]
+        )
+
+        news = analyzer.search_market_news()
+
+        assert news[0].title == "快讯A"  # flash first
+        assert news[1].title == "web market news"
+
+    def test_non_cn_region_skips_flash(self, monkeypatch):
+        analyzer = MarketAnalyzer(
+            search_service=_market_stub(),
+            analyzer=None,
+            region="us",
+            config=_enabled_config(),
+        )
+
+        def must_not_run(**kwargs):
+            raise AssertionError("flash fetch must not run for non-cn region")
+
+        monkeypatch.setattr(hithink_news, "fetch_flash_news_results", must_not_run)
+
+        news = analyzer.search_market_news()
+
+        # Flash fetch must not run for non-cn; only web results remain.
+        # (cn/us profiles carry 3 news queries, so expect one result each.)
+        assert [item.title for item in news] == ["web market news"] * 3
+
+    def test_flash_failure_keeps_web_news(self, monkeypatch):
+        analyzer = MarketAnalyzer(
+            search_service=_market_stub(),
+            analyzer=None,
+            region="cn",
+            config=_enabled_config(),
+        )
+        monkeypatch.setattr(
+            hithink_news, "fetch_flash_news_results", lambda **kwargs: []
+        )
+
+        news = analyzer.search_market_news()
+
+        # Empty flash keeps the web results only (3 queries -> 3 results).
+        assert [item.title for item in news] == ["web market news"] * 3
+
+    def test_no_search_service_returns_empty_without_flash(self, monkeypatch):
+        analyzer = MarketAnalyzer(
+            search_service=None,
+            analyzer=None,
+            region="cn",
+            config=_enabled_config(),
+        )
+        monkeypatch.setattr(
+            hithink_news, "fetch_flash_news_results", lambda **kwargs: []
+        )
+
+        assert analyzer.search_market_news() == []
 
 
 if __name__ == "__main__":

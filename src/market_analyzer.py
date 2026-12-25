@@ -963,6 +963,28 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         
         all_news = []
 
+        flash_items: List = []
+        if self.region == "cn":
+            try:
+                from src.services.hithink_news import fetch_flash_news_results
+
+                flash_items = fetch_flash_news_results(
+                    max_items=20, window_hours=24, config=self.config
+                )
+            except Exception as exc:  # noqa: BLE001 - flash news is additive.
+                logger.warning(
+                    "[Market] %s action=fetch_flash_news status=failed error=%s",
+                    self._log_context(),
+                    exc,
+                )
+                flash_items = []
+            if flash_items:
+                logger.info(
+                    "[Market] %s action=fetch_flash_news status=success count=%d",
+                    self._log_context(),
+                    len(flash_items),
+                )
+
         # 按 region 使用不同的新闻搜索词
         search_queries = self.profile.news_queries
         review_language = self._get_review_language()
@@ -1005,7 +1027,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         except Exception as e:
             logger.error("[Market] %s action=search_market_news status=failed error=%s", self._log_context(), e)
         
-        return all_news
+        return [*flash_items, *all_news]
     
     def generate_market_review(
         self,

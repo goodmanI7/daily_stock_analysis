@@ -135,3 +135,38 @@ def fetch_stock_news_response(
     results = [_timeline_item_to_result(item) for item in news_items]
     results.extend(_notice_item_to_result(item) for item in notice_items)
     return SearchResponse(query=query, results=results, provider="hithink")
+
+
+def fetch_flash_news_results(
+    *,
+    max_items: int = 20,
+    window_hours: int = 24,
+    config: Optional[Any] = None,
+) -> List[Any]:
+    """Fetch the latest A-share flash news as SearchResult items.
+
+    Returns [] when unavailable or failed; never raises so market review
+    keeps its existing web-search news flow.
+    """
+    from src.search_service import SearchResult
+
+    fetcher = get_hithink_news_fetcher(config)
+    if fetcher is None:
+        return []
+    try:
+        items = fetcher.get_flash_news_items(
+            max_items=max(1, int(max_items)), window_hours=window_hours
+        )
+    except Exception as exc:  # noqa: BLE001 - fail-open for market review.
+        logger.warning("Hithink flash news failed: %s", exc)
+        return []
+    return [
+        SearchResult(
+            title=str(item.get("title") or "").strip(),
+            snippet=str(item.get("summary") or "").strip(),
+            url=str(item.get("url") or ""),
+            source=_FLASH_SOURCE,
+            published_date=item.get("published_date"),
+        )
+        for item in items
+    ]
